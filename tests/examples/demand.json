@@ -1,0 +1,148 @@
+{
+  "year": 2027,
+  "birth_year": 2023,
+  "stage": "모집계획",
+  "cutoff": "2026-12-15",
+  "boundary": "행정동",
+  "population_kind": "연말연령",
+  "population_basis": "2025-12-31",
+  "age": 2,
+  "time_source": "가상 자동차 시간(분)",
+  "points": {
+    "A": {
+      "area": "예시1동",
+      "children": 100,
+      "minutes": {
+        "K1": 3,
+        "K2": 12
+      }
+    },
+    "B": {
+      "area": "예시2동",
+      "children": 50,
+      "minutes": {
+        "K1": 8,
+        "K2": 4
+      }
+    }
+  },
+  "moves": [
+    {
+      "id": "단지1",
+      "known": "2026-11-01",
+      "from": "외부",
+      "to": "B",
+      "net_children": 20,
+      "phase": "입학후"
+    },
+    {
+      "id": "단지2",
+      "known": "2026-11-01",
+      "from": "A",
+      "to": "B",
+      "net_children": 10,
+      "phase": "입학전"
+    }
+  ],
+  "supply": [
+    {
+      "code": "K1",
+      "group": "전용",
+      "stage": "모집계획",
+      "known": "2026-11-13",
+      "year": 2027,
+      "age": 3,
+      "status": "직접 기재",
+      "source": "가상 공고",
+      "seats": 90
+    },
+    {
+      "code": "K2",
+      "group": "전용",
+      "stage": "모집계획",
+      "known": "2026-11-13",
+      "year": 2027,
+      "age": 3,
+      "status": "직접 기재",
+      "source": "가상 공고",
+      "seats": 60
+    }
+  ],
+  "transitions": [
+    {
+      "year": 2026,
+      "birth_year": 2022,
+      "district": "예시구",
+      "daycare_basis": "2025-12-31",
+      "kinder_basis": "2026-04-01",
+      "known": "2026-05-01",
+      "daycare2": 80,
+      "kindergarten3": 90,
+      "daycare3": 10,
+      "daycare3_basis": "2026-04-01"
+    }
+  ],
+  "history": [
+    {
+      "year": 2023,
+      "base": 90,
+      "actual": 60,
+      "base_known": "2022-10-31",
+      "known": "2023-05-31",
+      "cutoff": "2022-12-31"
+    },
+    {
+      "year": 2024,
+      "base": 100,
+      "actual": 63,
+      "base_known": "2023-10-31",
+      "known": "2024-05-31",
+      "cutoff": "2023-12-31"
+    },
+    {
+      "year": 2025,
+      "base": 120,
+      "actual": 75,
+      "base_known": "2024-10-31",
+      "known": "2025-05-31",
+      "cutoff": "2024-12-31"
+    },
+    {
+      "year": 2026,
+      "base": 110,
+      "actual": 68,
+      "base_known": "2025-10-31",
+      "known": "2026-05-31",
+      "cutoff": "2025-12-31"
+    }
+  ],
+  "fills": [
+    {
+      "type": "공립",
+      "period": "20262",
+      "capacity": 40,
+      "enrolled": 30,
+      "known": "2026-11-05",
+      "code": "K1"
+    },
+    {
+      "type": "사립",
+      "period": "20262",
+      "capacity": 40,
+      "enrolled": 40,
+      "known": "2026-11-05",
+      "code": "K2"
+    }
+  ],
+  "daycare_observations": [
+    {
+      "age": 2,
+      "enrolled": 80,
+      "capacity": 120,
+      "basis": "2025-12-31",
+      "retrieved": "2026-02-01",
+      "source": "가상 집계",
+      "status": "부분합"
+    }
+  ]
+}

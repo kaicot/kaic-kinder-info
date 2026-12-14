@@ -181,7 +181,11 @@ def series(sido_code, name, addr, timings=None, delay=0.3, fetcher=None):
                                     ("학급5", "만5세학급수"), ("혼합학급", "혼합학급수"),
                                     ("정원3", "3세정원수"), ("정원4", "4세정원수"),
                                     ("정원5", "5세정원수"), ("혼합정원", "혼합정원수")):
+                    if "정원수" in col and col not in h:
+                        col = col.replace("정원수", "모집정원수")
                     row[prefix] = _num(r[h.index(col)]) if col in h else None
+                    if col in h and "정원수" in col:
+                        row.setdefault("정원원문열", {})[prefix] = col
                 row["정원"] = cap
                 row["원아"] = sum(pupils) if None not in pupils else None
                 row["충원율"] = round(100 * row["원아"] / cap) if cap and row["원아"] is not None else None

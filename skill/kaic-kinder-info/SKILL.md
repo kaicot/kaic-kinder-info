@@ -26,7 +26,7 @@ description: "유치원알리미 공시와 연결된 공식 출처로 유치원�
 | 설치·인증·출처 실패·위치 제공·파일 저장 | [출처와 접근](references/sources-and-access.md) |
 | 지표·혼합반·운영시간·추이·교통 해석 | [해석 기준](references/interpretation.md)의 관련 절 |
 | 유치원 입학 일정·준비·유보통합포털 찜하기 | [입학 준비 안내](references/admissions.md) |
-| 인구·어린이집·유치원 정원/현원·실제 모집·주택 이동을 결합한 지역 수요 분석 | [지역 수요 분석](references/local-demand.md) |
+| 인구·어린이집·유치원 정원/현원·실제 모집·주택 이동을 결합한 지역 수요 분석 | `demand`와 [지역 수요 분석](references/local-demand.md) |
 
 도구 저장소는 `{{TOOL_DIR}}`이다. 실행 전 `kinderinfo.py`가 있는지 확인한다.
 MCP가 등록되어 있으면 요청에 맞는 도구를 사용하고, 지원하지 않는 옵션은 검증한 Python 실행 파일로 CLI를 호출한다.

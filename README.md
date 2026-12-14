@@ -1,6 +1,6 @@
 # kaic-kinder-info
 
-현재 버전: **1.15.0** (`kinderinfo.__version__` 기준).
+현재 버전: **1.16.0** (`kinderinfo.__version__` 기준).
 
 교육부 **유치원알리미**([e-childschoolinfo.moe.go.kr](https://e-childschoolinfo.moe.go.kr)) Open API로
 전국 유치원을 **검색·비교·심층조회**하는 명령줄 도구입니다.
@@ -285,16 +285,14 @@ python kinderinfo.py hours --target       # pick으로 저장한 후보 사용
 - **`trend`** — 최근 5개 차수(≈3년)의 충원율·전용반 원아·혼합반 원아·근속 추이. 과거 차수 자료는
   다시 바뀌지 않으므로 최초 1회만 내려받아 영구 보관합니다.
 - **`diff`** — 최신 두 차수 사이의 변화만 추립니다. 새 공시가 게시된 직후
-  "우리 후보 뭐 바뀌었어?"에 답하는 용도로, 새 공시 감지 알림과 이어집니다.
+  "우리 후보 뭐 바뀌었어?"에 답하는 용도로, 차수를 지정할 수 있습니다.
 - `report`에도 충원율 추이 행과 유치원별 추이 표가 기본 포함됩니다(`--no-trend`로 생략).
 - 화살표는 첫 차수↔끝 차수 단순 비교이고 ±2 이상일 때만 방향을 표시합니다.
   해석은 붙이지 않습니다 — 판단은 사람 몫입니다.
 
-### 새 공시 감지와 `refresh`
+### 공시 갱신
 
-공시는 연 2회(4월 말·10월 말경) 갱신됩니다. 이 도구는 **하루 한 번, 가장 작은 지역
-하나만 가볍게 확인**해서 새 공시 차수가 게시되면 조회 결과 끝에 알려줍니다.
-알림이 뜨면 `python kinderinfo.py refresh`로 캐시를 비우고 다시 조회하면 됩니다.
+지역 조회는 요청한 지역의 자료만 받습니다. 최신 확인이 필요하면 지원하는 명령에 --fresh를 붙입니다. 자료 차수는 항목별로 확인하세요.
 
 ### 연령별 학급 구성·원비·시정명령 (`profile --web`)
 
@@ -481,13 +479,13 @@ python sync_skill.py
 
 [MIT](LICENSE)
 
-### 1.15.0 사용 안내
+### 1.13.5 사용 안내
 
 - 일반 조회와 `--extended`에서는 집 위치를 전송하지 않습니다. 자차 경로는 `search --road` 또는 `traffic`에만 요청합니다. OSRM 실패 기관은 거리 순위에서 제외합니다.
 - 기본정보의 최신 차수와 다른 기관을 분리합니다. 전용반 정렬에는 운영 학급만 쓰고 혼합반은 구성별로 표시합니다. 두 시점의 수치가 있어야 증감을 계산합니다.
 - 1~2월의 다음 입학은 그해 3월 기준입니다. 모집 단계는 별도 확인합니다. 보고서는 새 파일로만 저장합니다.
 
-### 1.15.0 사용 안내
+### 1.14.0 사용 안내
 
 - `python kinderinfo.py daycare 26290 --json` 또는 MCP `daycare_age_classes`, Python `kaic_kinder_core.collect_daycare_region`로 시군구 한 곳을 확인합니다. 직접 조회에는 별도 030 승인 키 `CHILDCARE_API_KEY`가 필요합니다.
 - `--snapshot 폴더`는 검토한 공개 상세 자료를 읽습니다. `--roster 명부.csv`로 같은 시점의 명부를 대조합니다. [입력 열과 제한](skill/kaic-kinder-info/references/sources-and-access.md)을 확인하세요.
@@ -498,3 +496,9 @@ python sync_skill.py
 - `diff "부산 남구" "대천유치원" --year 2026 --age 3 --json`은 같은 해 1·2차를, `trend "부산 남구" "대천유치원" --year 2026 --round 2 --periods 3`은 같은 차수를 연도별로 비교합니다. 기준일은 정기 공시 차수의 기준일입니다. 같은 차수도 나중에 정정될 수 있습니다.
 - `search --road --json` 배열에 _route를 추가했습니다. 실패 기관은 성공 행 뒤에 별도로 붙습니다. 순위·반경·표시 제한 계산에서 제외합니다.
 - `python kinderinfo.py recruitment tests/examples/recruitment.json`은 가상 모집표의 66명 중 60명을 검산합니다. MCP `kindergarten_recruitment`도 같은 기능입니다. 원문을 검토한 입력 파일이 필요합니다.
+
+### 1.16.0 사용 안내
+
+- `python kinderinfo.py demand tests/examples/demand.json`으로 가상 자료를 시험합니다. MCP 도구는 `kindergarten_demand`입니다. 표준 라이브러리로 동별 5·10·15분 접근성, 입주 가정, 연도별 자료가 있을 때의 과거 오차를 계산합니다.
+- [분석 입력과 해석](skill/kaic-kinder-info/references/local-demand.md)에 따라 검토한 집계 자료가 필요합니다. 아동 개인 자료와 주소를 입력하지 마세요. 실제 네이버 길찾기를 호출하지 않습니다. 자차 순위는 사용자가 별도로 확보한 네이버 자동차 결과가 있을 때만 처리합니다.
+- 과거 공시의 ‘3세모집정원수’ 등 이전 열 이름을 지원하며 원래 열 이름을 남깁니다. 공시 정원은 해당 학년도 지원 가능 인원과 구분합니다.

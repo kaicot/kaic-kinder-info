@@ -3,6 +3,12 @@
 이 프로젝트는 [유의적 버전](https://semver.org/lang/ko/)을 따릅니다.
 형식은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/)를 따릅니다.
 
+## [1.16.0] - 2026-12-15
+
+- `python kinderinfo.py demand tests/examples/demand.json`으로 가상 자료를 시험합니다. MCP 도구는 `kindergarten_demand`입니다. 표준 라이브러리로 동별 5·10·15분 접근성, 입주 가정, 연도별 자료가 있을 때의 과거 오차를 계산합니다.
+- [분석 입력과 해석](skill/kaic-kinder-info/references/local-demand.md)에 따라 검토한 집계 자료가 필요합니다. 아동 개인 자료와 주소를 입력하지 마세요. 실제 네이버 길찾기를 호출하지 않습니다. 자차 순위는 사용자가 별도로 확보한 네이버 자동차 결과가 있을 때만 처리합니다.
+- 과거 공시의 ‘3세모집정원수’ 등 이전 열 이름을 지원하며 원래 열 이름을 남깁니다. 공시 정원은 해당 학년도 지원 가능 인원과 구분합니다.
+
 ## [1.15.0] - 2026-12-15
 
 - `diff "부산 남구" "대천유치원" --year 2026 --age 3 --json`은 같은 해 1·2차를, `trend "부산 남구" "대천유치원" --year 2026 --round 2 --periods 3`은 같은 차수를 연도별로 비교합니다. 기준일은 정기 공시 차수의 기준일입니다. 같은 차수도 나중에 정정될 수 있습니다.

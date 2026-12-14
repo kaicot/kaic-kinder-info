@@ -3,6 +3,7 @@ from pathlib import Path
 import unittest
 
 import kinderinfo as k
+import kinderbulk as bulk
 from kinder_extra.recruitment import reconcile
 
 
@@ -24,6 +25,16 @@ class Intake(unittest.TestCase):
         revised = dict(self.row, source="수정 공고", replaces=self.row["source"])
         self.assertEqual(self.check([self.row, revised])["sums"]["derived"], 60)
         self.assertRaises(ValueError, reconcile, [self.row], 2027, 3, "일반공고")
+
+    def test_legacy_capacity(self):
+        def source(sido, timing, item):
+            if item == "07":
+                raise bulk.BulkError("no staff")
+            return {"header": [*bulk.NEED_05, "3세모집정원수", "만3세학급수"],
+                    "body": [["A", "시 구", 30, 10, 0, 0, 0, 0, 15, 1]]}
+        rows = bulk.series("26", "A", "시 구", ["20242"], delay=0, fetcher=source)
+        self.assertEqual(rows[0]["정원3"], 15)
+        self.assertEqual(rows[0]["정원원문열"]["정원3"], "3세모집정원수")
 
     def test_periods(self):
         series = [{"timing": "20261", "학급3": 2, "정원3": 40, "원아3": 33},

@@ -27,7 +27,7 @@ from contextvars import ContextVar
 from datetime import datetime, timedelta
 from pathlib import Path
 
-__version__ = "1.15.0"
+__version__ = "1.16.0"
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 sys.stderr.reconfigure(encoding="utf-8", errors="replace")
@@ -2073,7 +2073,7 @@ def cmd_trend(args):
         for line in trend_lines(ser_map[k["kindercode"]], args.age):
             print(line)
     print("\n화살표는 첫 차수와 끝 차수의 단순 비교이며 ±2 이상일 때만 방향을 "
-          "표시합니다. '만3세 전용반 원아'가 0명이어도 혼합반에 만3세가 포함될 수 "
+          f"표시합니다. 만{args.age}세 전용반 원아가 0명이어도 혼합반에 만{args.age}세가 포함될 수 "
           "있습니다. 혼합반 원아는 모든 포함 연령의 합계이며, 현재 구성은 profile --web로 "
           "확인하세요. "
           "동일 차수도 정정될 수 있어 조회 시점을 확인하세요.")
@@ -2110,6 +2110,10 @@ def cmd_diff(args):
                                  ("전체 원아", "원아", "명"),
                                  ("정원", "정원", "명"),
                                  ("근속 1년 미만", "근속1년미만", "%p")):
+            if key in (f"정원{args.age}", f"원아{args.age}", "혼합정원", "혼합원아"):
+                group = "혼합전체" if key.startswith("혼합") else "전용"
+                if not all((r[group]["학급"] or 0) > 0 for r in (prev, cur)):
+                    continue
             p, c = prev.get(key), cur.get(key)
             if p is None and c is None:
                 continue
@@ -2317,6 +2321,9 @@ def cmd_report(args):
         ac = _web_of(k).get("age_classes")
         if not isinstance(ac, dict):
             return None
+        import kinderweb
+        if not kinderweb.matches_period(ac, disclosure(k)):
+            return "기준일 불일치 또는 미확인"
         return mixed_age_summary(ac, age) or "없음"
 
     def fill_trend_cell(k):
@@ -2422,13 +2429,10 @@ def cmd_report(args):
             for q in visit_questions(k, info["sections"], web, s, age):
                 w(f"- [ ] {q}")
 
-    yr = next_admission_year()
     w("")
     w("## 3. 일정과 유의사항")
-    w(f"- **처음학교로 접수는 {yr - 1}년 11월경**입니다. 1~3지망, 최대 3곳까지 "
-      f"지원할 수 있습니다.")
-    w(f"- 공시는 연 2회 갱신됩니다. **{yr - 1}년 10월 말 2차 공시가 뜨면 "
-      f"`python kinderinfo.py refresh` 후 이 브리핑을 다시 만드세요.**")
+    w(f"- {school_year}학년도 지원 단계와 기간은 해당 모집 공고에서 확인하세요. "
+      "공시 차수와 모집 일정을 구분하고, 정정 공고가 있으면 다시 검산하세요.")
     w("- 원장·교사의 태도, 교실 분위기, 아이와의 궁합은 공시 데이터에 없습니다.")
     w("- 근속 평균은 공시 구간의 중간값 가중 추정치이고, 방학은 모초등학교 기준 근사치입니다.")
 
@@ -2771,6 +2775,22 @@ def cmd_bus_status(args):
     print(json.dumps(schoolbus.status(), ensure_ascii=False, indent=1))
 
 
+def cmd_demand(args):
+    from kinder_extra import demand
+    try:
+        data = demand.from_file(args.file)
+        if getattr(args, "naver_stdin", False):
+            data["naver"] = demand.rank(json.load(sys.stdin))
+    except (KeyError, TypeError, ValueError, OSError, AttributeError, OverflowError):
+        sys.exit("[오류] 생활권 자료의 기준일·중복·단계·구조를 확인하세요.")
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False, allow_nan=False))
+    else:
+        demand.display(data)
+        if "naver" in data:
+            print("네이버 자동차 거리(km) · " + json.dumps(data["naver"], ensure_ascii=False))
+
+
 def cmd_recruitment(args):
     from kinder_extra import recruitment
     try:
@@ -2943,6 +2963,12 @@ def main():
     sp.add_argument("--show", action="store_true", help="저장된 후보 보기")
     sp.add_argument("--clear", action="store_true", help="후보 비우기")
     sp.set_defaults(func=cmd_pick)
+
+    sp = sub.add_parser("demand", help="만3세 생활권 수요와 공급의 조건부 비교")
+    sp.add_argument("file", help="검토한 집계 자료 JSON")
+    sp.add_argument("--naver-stdin", action="store_true", help="네이버 자동차 결과를 메모리에서만 정렬")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_demand)
 
     sp = sub.add_parser("recruitment", help="검토한 모집 원문 입력의 단계별 인원 검산")
     sp.add_argument("file")

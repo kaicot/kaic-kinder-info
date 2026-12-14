@@ -423,5 +423,11 @@ def kindergarten_recruitment(file: str, year: int = 0, age: int = 0, stage: str 
     return _run(*args)
 
 
+@mcp.tool()
+def kindergarten_demand(file: str) -> str:
+    """검토한 지역 집계 파일의 5·10·15분 접근성과 입주 가정 비교. 경로 요청은 하지 않는다."""
+    return _run("demand", file)
+
+
 if __name__ == "__main__":
     mcp.run()
