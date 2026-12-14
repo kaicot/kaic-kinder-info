@@ -1,0 +1,25 @@
+{
+  "year": 2027,
+  "age": 3,
+  "stage": "모집계획",
+  "records": [
+    {
+      "code": "demo-A",
+      "name": "예시유치원",
+      "group": "혼합3-4",
+      "year": 2027,
+      "age": 3,
+      "stage": "모집계획",
+      "table": "모집표",
+      "reviewed": true,
+      "source": "가상 공고 1",
+      "location": "2쪽 표1",
+      "checked": "2026-11-10",
+      "published": "2026-10-25",
+      "total": 66,
+      "classes": 3,
+      "per_class": 20,
+      "other_per_class": 2
+    }
+  ]
+}

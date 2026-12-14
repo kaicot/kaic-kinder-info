@@ -3,6 +3,12 @@
 이 프로젝트는 [유의적 버전](https://semver.org/lang/ko/)을 따릅니다.
 형식은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/)를 따릅니다.
 
+## [1.15.0] - 2026-12-15
+
+- `diff "부산 남구" "대천유치원" --year 2026 --age 3 --json`은 같은 해 1·2차를, `trend "부산 남구" "대천유치원" --year 2026 --round 2 --periods 3`은 같은 차수를 연도별로 비교합니다. 기준일은 정기 공시 차수의 기준일입니다. 같은 차수도 나중에 정정될 수 있습니다.
+- `search --road --json` 배열에 _route를 추가했습니다. 실패 기관은 성공 행 뒤에 별도로 붙습니다. 순위·반경·표시 제한 계산에서 제외합니다.
+- `python kinderinfo.py recruitment tests/examples/recruitment.json`은 가상 모집표의 66명 중 60명을 검산합니다. MCP `kindergarten_recruitment`도 같은 기능입니다. 원문을 검토한 입력 파일이 필요합니다.
+
 ## [1.14.0] - 2026-12-15
 
 - `python kinderinfo.py daycare 26290 --json` 또는 MCP `daycare_age_classes`, Python `kaic_kinder_core.collect_daycare_region`로 시군구 한 곳을 확인합니다. 직접 조회에는 별도 030 승인 키 `CHILDCARE_API_KEY`가 필요합니다.

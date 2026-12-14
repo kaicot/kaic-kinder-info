@@ -27,7 +27,7 @@ from contextvars import ContextVar
 from datetime import datetime, timedelta
 from pathlib import Path
 
-__version__ = "1.14.0"
+__version__ = "1.15.0"
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 sys.stderr.reconfigure(encoding="utf-8", errors="replace")
@@ -1212,8 +1212,13 @@ def cmd_search(args):
                 file=sys.stderr if args.json else sys.stdout)
     if args.json:
         out = []
-        for r in rows:
+        for r in [*rows, *failed] if args.road else rows:
             item = dict(r)
+            if args.road:
+                km, minutes, _ = road[r["kindercode"]]
+                item["_route"] = {"provider": "OSRM", "km": km, "minutes": minutes,
+                                  "status": "확인" if km is not None else "미확인",
+                                  "ranked": km is not None and args.sort == "dist"}
             if r.get("kindercode") in age_details:
                 item["_age_class_detail"] = age_details[r["kindercode"]]
             out.append(item)
@@ -1940,32 +1945,99 @@ def load_bulk():
     return kinderbulk
 
 
-def gather_series(kinders, periods=5):
+def select_timings(args, count):
+    kb = load_bulk()
+    if not 1 <= count <= 30:
+        sys.exit("[오류] 차수 개수는 1~30")
+    if args.year and not 2000 <= args.year <= 2100:
+        sys.exit("[오류] 학년도를 확인하세요.")
+    if args.round:
+        last = kb.latest_timing()
+        year = args.year or int(last[:4]) - int(int(last[4]) < args.round)
+        return [f"{y}{args.round}" for y in range(year - count + 1, year + 1)]
+    if args.year:
+        return [f"{args.year}1", f"{args.year}2"]
+    return kb.recent_timings(count)
+
+
+def history_metrics(series, code, age):
+    previous = {}
+    for row in series:
+        timing = row["timing"]
+        row.update(kindercode=code, age=age, year=int(timing[:4]), unit="명",
+                   basis=timing[:4] + ("-04-01" if timing[4] == "1" else "-10-01"))
+        for label, keys in (("전용", (f"학급{age}", f"정원{age}", f"원아{age}")),
+                            ("혼합전체", ("혼합학급", "혼합정원", "혼합원아"))):
+            classes, capacity, pupils = [row.get(key) for key in keys]
+            active = classes is not None and classes > 0
+            ok = active and capacity is not None and pupils is not None
+            group = {"학급": classes, "정원": capacity, "재원": pupils,
+                     "차이": capacity - pupils if ok else None,
+                     "상태": "확인" if ok else "미운영" if classes == 0 and not (capacity or pupils)
+                     else "조회 실패" if row.get("오류") else "미확인"}
+            before = previous.get(label, {})
+            for metric in ("정원", "재원"):
+                comparable = (active and (before.get("학급") or 0) > 0
+                              and group[metric] is not None and before.get(metric) is not None)
+                group[metric + "증감"] = group[metric] - before[metric] if comparable else None
+            row[label] = group
+        previous = row
+
+
+def age_lines(ser, age):
+    lines = ["|기준일·기관코드|구분|학급|정원|재원|차이|정원 증감|재원 증감|상태|",
+             "|---|---|---:|---:|---:|---:|---:|---:|---|"]
+    for row in ser:
+        for key in ("전용", "혼합전체"):
+            group = row[key]
+            cells = "|".join(str(shown(group[metric])) for metric in
+                             ("학급", "정원", "재원", "차이", "정원증감", "재원증감", "상태"))
+            label = f"만{age}세 전용" if key == "전용" else "혼합 전체"
+            lines.append(f"|{row['basis']} · {row['kindercode']}|{label}|{cells}|")
+    lines.append("단위 명 · 증감은 직전 표시 차수 대비. 혼합 전체는 구성 변동 가능. 정원과 재원의 차이는 모집 잔여가 아닙니다.")
+    return lines
+
+
+def gather_series(kinders, periods=5, timings=None, age=3):
     """유치원별 차수 시리즈. 실패한 유치원은 {'error': …} 로 표시."""
     kb = load_bulk()
-    timings = kb.recent_timings(periods)
+    timings = timings or kb.recent_timings(periods)
+    responses = {}
+
+    def shared(sido, timing, item):
+        key = sido, timing, item
+        if key not in responses:
+            try:
+                responses[key] = kb.fetch_bulk(*key)
+            except kb.BulkError as exc:
+                responses[key] = exc
+        value = responses[key]
+        if isinstance(value, kb.BulkError):
+            raise value
+        return value
     out = {}
     for k in kinders:
         try:
             out[k["kindercode"]] = kb.series(
-                k["_sido"], k["kindername"], k.get("addr"), timings)
+                k["_sido"], k["kindername"], k.get("addr"), timings, fetcher=shared)
+            history_metrics(out[k["kindercode"]], k["kindercode"], age)
         except Exception as e:  # noqa: BLE001 — 한 곳 실패가 전체를 막지 않게
             out[k["kindercode"]] = {"error": str(e)}
     return out, timings
 
 
-def trend_lines(ser):
+def trend_lines(ser, age=3):
     """유치원 1곳의 추이 마크다운 줄들. trend 명령과 report 카드가 공유."""
     kb = load_bulk()
     if not isinstance(ser, list):
         return [f"- ⚠ 추이 조회 실패: {(ser or {}).get('error', '?')}"]
-    lines = ["| 차수 | 충원율 | 만3세 전용반 원아 | 혼합반 원아 | 전체 원아/정원 | 근속 1년 미만 |",
+    lines = age_lines(ser, age) + ["", f"| 차수 | 충원율 | 만{age}세 전용반 원아 | 혼합반 원아 | 전체 원아/정원 | 근속 1년 미만 |",
              "|---|---|---|---|---|---|"]
     for r in ser:
         lines.append("| {} | {} | {} | {} | {} | {} |".format(
             r["label"],
             f"{r['충원율']}%" if r.get("충원율") is not None else "-",
-            f"{r['원아3']}명" if r.get("원아3") is not None else "-",
+            f"{r[f'원아{age}']}명" if r.get(f"원아{age}") is not None else "-",
             f"{r['혼합원아']}명" if r.get("혼합원아") is not None else "-",
             f"{r['원아']}/{r['정원']}" if r.get("원아") is not None else "-",
             f"{r['근속1년미만']}%" if r.get("근속1년미만") is not None else "-"))
@@ -1986,9 +2058,11 @@ def cmd_trend(args):
     regions = resolve_region(region)
     names = [n.strip() for n in names_str.split(",") if n.strip()]
     kinders = candidates(regions, names, args.fresh)
-    ser_map, timings = gather_series(kinders, args.periods)
+    ser_map, timings = gather_series(kinders, timings=select_timings(args, args.periods), age=args.age)
     if args.json:
-        print(json.dumps({k["kindername"]: ser_map[k["kindercode"]]
+        names = [k["kindername"] for k in kinders]
+        print(json.dumps({(k["kindername"] if names.count(k["kindername"]) == 1
+                           else k["kindercode"]): ser_map[k["kindercode"]]
                           for k in kinders}, ensure_ascii=False, indent=1))
         return
     kb = load_bulk()
@@ -1996,13 +2070,13 @@ def cmd_trend(args):
           f"{kb.timing_label(timings[-1])}")
     for k in kinders:
         print(f"\n## {k['kindername']} ({k.get('establish')})")
-        for line in trend_lines(ser_map[k["kindercode"]]):
+        for line in trend_lines(ser_map[k["kindercode"]], args.age):
             print(line)
     print("\n화살표는 첫 차수와 끝 차수의 단순 비교이며 ±2 이상일 때만 방향을 "
           "표시합니다. '만3세 전용반 원아'가 0명이어도 혼합반에 만3세가 포함될 수 "
           "있습니다. 혼합반 원아는 모든 포함 연령의 합계이며, 현재 구성은 profile --web로 "
           "확인하세요. "
-          "과거 차수 자료는 최초 1회만 내려받아 영구 보관합니다.")
+          "동일 차수도 정정될 수 있어 조회 시점을 확인하세요.")
 
 
 def cmd_diff(args):
@@ -2010,7 +2084,11 @@ def cmd_diff(args):
     regions = resolve_region(region)
     names = [n.strip() for n in names_str.split(",") if n.strip()]
     kinders = candidates(regions, names, args.fresh)
-    ser_map, timings = gather_series(kinders, 2)
+    ser_map, timings = gather_series(kinders, timings=select_timings(args, 2), age=args.age)
+    if args.json:
+        print(json.dumps([{"kindercode": k["kindercode"], "name": k["kindername"],
+                           "series": ser_map[k["kindercode"]]} for k in kinders], ensure_ascii=False))
+        return
     kb = load_bulk()
     print(f"# 후보 변화 — {kb.timing_label(timings[0])} → "
           f"{kb.timing_label(timings[1])}")
@@ -2020,10 +2098,14 @@ def cmd_diff(args):
         if not isinstance(ser, list):
             print(f"- ⚠ 조회 실패: {(ser or {}).get('error', '?')}")
             continue
+        for line in age_lines(ser, args.age):
+            print(line)
         prev, cur = ser[0], ser[1]
         changes, same = [], []
         for label, key, unit in (("충원율", "충원율", "%p"),
-                                 ("만3세 전용반 원아", "원아3", "명"),
+                                 (f"만{args.age}세 전용반 정원", f"정원{args.age}", "명"),
+                                 ("혼합 전체 정원", "혼합정원", "명"),
+                                 (f"만{args.age}세 전용반 원아", f"원아{args.age}", "명"),
                                  ("혼합반 원아", "혼합원아", "명"),
                                  ("전체 원아", "원아", "명"),
                                  ("정원", "정원", "명"),
@@ -2045,7 +2127,7 @@ def cmd_diff(args):
                 if key in item:
                     print(f"- {item['label']} {key} · {item[key]}")
         if not changes:
-            print("- 비교 가능 항목 변화 없음" if same else "- 비교 불가")
+            print("- 확인된 항목 변화 없음" if same else "- 비교 불가")
         elif same:
             print(f"- (변화 없음: {', '.join(same)})")
     print("\n새 공시 직후에 쓰면 후보들의 변동을 한눈에 봅니다. 큰 변동이 있으면 "
@@ -2186,7 +2268,7 @@ def cmd_report(args):
     trend_map = {}
     if not args.no_trend:
         try:
-            trend_map, _ = gather_series(kinders, 5)
+            trend_map, _ = gather_series(kinders, 5, age=age)
         except Exception as e:  # noqa: BLE001 — 추이는 곁가지
             print(f"[안내] 추이 조회 실패({e}) — 추이 없이 계속합니다.",
                   file=sys.stderr)
@@ -2332,7 +2414,7 @@ def cmd_report(args):
             w("")
             w("**추이 (최근 5개 차수)**")
             w("")
-            for line in trend_lines(ser):
+            for line in trend_lines(ser, age):
                 w(line)
         if args.questions:
             w("")
@@ -2689,6 +2771,19 @@ def cmd_bus_status(args):
     print(json.dumps(schoolbus.status(), ensure_ascii=False, indent=1))
 
 
+def cmd_recruitment(args):
+    from kinder_extra import recruitment
+    try:
+        result = recruitment.from_file(args.file, year=args.year, age=args.age,
+                                       stage=args.stage, cutoff=args.cutoff)
+    except (KeyError, ValueError, TypeError, OSError, AttributeError):
+        sys.exit("[오류] 모집 근거·중복·학급합계·입력 조건을 확인하세요.")
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False))
+    else:
+        recruitment.display(result)
+
+
 def cmd_daycare(args):
     from kaic_kinder_core import collect_daycare_region
     from kinder_extra.childcare import display
@@ -2849,18 +2944,33 @@ def main():
     sp.add_argument("--clear", action="store_true", help="후보 비우기")
     sp.set_defaults(func=cmd_pick)
 
+    sp = sub.add_parser("recruitment", help="검토한 모집 원문 입력의 단계별 인원 검산")
+    sp.add_argument("file")
+    sp.add_argument("--year", type=int)
+    sp.add_argument("--age", type=int, choices=AGE_CLASSES)
+    sp.add_argument("--stage")
+    sp.add_argument("--cutoff")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_recruitment)
+
     sp = sub.add_parser("trend",
                         help="후보 추이 — 충원율·원아·근속(최근 5개 차수 ≈ 3년)")
     add_common(sp, region=False)
     sp.add_argument("region", nargs="?", help="지역 (생략 시 pick 저장 후보 사용)")
     sp.add_argument("names", nargs="?", help="쉼표로 구분한 유치원명들 (생략 시 후보)")
     sp.add_argument("--periods", type=int, default=5, help="차수 개수 (기본 5)")
+    sp.add_argument("--age", type=int, choices=AGE_CLASSES, default=3)
+    sp.add_argument("--year", type=int, help="해당 연도 1·2차 비교")
+    sp.add_argument("--round", type=int, choices=(1, 2), help="같은 차수끼리 연도 비교")
     sp.set_defaults(func=cmd_trend)
 
     sp = sub.add_parser("diff", help="최신 두 공시 차수 사이 후보 변화")
     add_common(sp, region=False)
     sp.add_argument("region", nargs="?", help="지역 (생략 시 pick 저장 후보 사용)")
     sp.add_argument("names", nargs="?", help="쉼표로 구분한 유치원명들 (생략 시 후보)")
+    sp.add_argument("--age", type=int, choices=AGE_CLASSES, default=3)
+    sp.add_argument("--year", type=int, help="해당 연도 1·2차 비교")
+    sp.add_argument("--round", type=int, choices=(1, 2), help="같은 차수끼리 연도 비교")
     sp.set_defaults(func=cmd_diff)
 
     sp = sub.add_parser("schedule",

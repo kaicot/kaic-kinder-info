@@ -56,3 +56,9 @@ Bash에서는 `python "{{TOOL_DIR}}/kinderinfo.py" search --help`처럼 실행�
 Windows MCP 등록에는 Store 스텁이 아닌 Python과 `mcp_server.py`의 절대 경로를 사용한다.
 
 - 어린이집은 `daycare 26290 [--snapshot 폴더] [--roster 명부.csv] [--json]`을 쓴다. 명부 없이 전수로 표시하지 않는다.
+
+### 차수와 모집 자료
+
+- `diff "부산 남구" "대천유치원" --year 2026 --age 3 --json`은 기관별 series를 반환한다. `trend --year 2026 --round 2 --periods 3`은 지정 연도까지 같은 차수 3개년이다. 연령 기본값은 3이다. 기존 trend JSON은 이름 기준이며 동명이원은 기관코드로 구분한다.
+- `recruitment tests/examples/recruitment.json [--year 2027] [--age 3] [--stage 모집계획] [--cutoff YYYY-MM-DD] [--json]`은 로컬 검토본을 읽는다. records마다 기관 code, name, 중복 없는 모집단위 group, year, age, stage, 원문 source, 위치 location, 공고 published, 확인 checked, 검토 여부 reviewed를 기록한다. 정정 공고는 원행 뒤에 replaces로 이전 source를 명시한다.
+- stage는 재학예정, 모집계획, 우선배정, 우선등록, 일반공고, 추가잔여로 구분한다. direct는 연령 직접 기재값, total은 같은 모집단위 전체다. 모집표 구성은 table=모집표와 classes, per_class, other_per_class를 적는다. scenario는 가정이며 assumption에 근거를 남긴다. 일반 편성표만으로 모집인원을 확정하지 않는다.

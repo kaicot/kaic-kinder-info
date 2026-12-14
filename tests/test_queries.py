@@ -15,6 +15,7 @@ class Queries(unittest.TestCase):
         self.rows = [dict(kindercode=x, kindername=x, clcnt3="1", ppcnt3="-",
                           ag3fpcnt="20", mixclcnt="0", pbnttmng="20262") for x in "AB"]
         self.calls = []
+        self.mock(k.urllib.request, "urlopen", side_effect=AssertionError("network"))
         self.mock(k, "resolve_region", return_value=[("26", "26290", "가상구")])
         self.mock(k, "get_setting", return_value=None)
         self.mock(k, "notify_new_disclosure")
@@ -47,7 +48,7 @@ class Queries(unittest.TestCase):
         self.assertIn("후보 미확인", self.err.getvalue())
         self.cli("search", "구")
         self.cli("profile", "구", "A")
-        self.cli("report", "구", "A", "--no-web")
+        self.cli("report", "구", "A", "--no-web", "--no-trend")
         self.route.assert_not_called()
 
     def test_route_ranking(self):
@@ -57,6 +58,18 @@ class Queries(unittest.TestCase):
         self.assertIn("0.00km", result)
         self.assertNotIn("| A |", result)
         self.assertIn("미확인", result)
+
+    def test_json_and_no_network(self):
+        self.route.side_effect = [(None, None, None), (0, 0, None)]
+        results = json.loads(self.cli("search", "구", "--road", "--sort", "dist", "--json"))
+        self.assertEqual(results[0]["_route"]["km"], 0)
+        self.assertEqual(results[1]["_route"]["status"], "미확인")
+        self.assertEqual(results[1]["_route"]["provider"], "OSRM")
+        self.mock(bulk, "fetch_bulk", side_effect=bulk.BulkError("실패"))
+        self.mock(bulk.time, "sleep")
+        data = json.loads(self.cli("diff", "구", "A", "--year", "2025", "--json"))
+        self.assertEqual(data[0]["series"][1]["basis"], "2025-10-01")
+        self.assertEqual(data[0]["series"][0]["전용"]["상태"], "조회 실패")
 
     def test_mixed_and_period(self):
         self.rows.append(dict(kindercode="C", kindername="C", pbnttmng="20242"))

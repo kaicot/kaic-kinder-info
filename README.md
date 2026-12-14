@@ -1,6 +1,6 @@
 # kaic-kinder-info
 
-현재 버전: **1.14.0** (`kinderinfo.__version__` 기준).
+현재 버전: **1.15.0** (`kinderinfo.__version__` 기준).
 
 교육부 **유치원알리미**([e-childschoolinfo.moe.go.kr](https://e-childschoolinfo.moe.go.kr)) Open API로
 전국 유치원을 **검색·비교·심층조회**하는 명령줄 도구입니다.
@@ -481,14 +481,20 @@ python sync_skill.py
 
 [MIT](LICENSE)
 
-### 1.14.0 사용 안내
+### 1.15.0 사용 안내
 
 - 일반 조회와 `--extended`에서는 집 위치를 전송하지 않습니다. 자차 경로는 `search --road` 또는 `traffic`에만 요청합니다. OSRM 실패 기관은 거리 순위에서 제외합니다.
 - 기본정보의 최신 차수와 다른 기관을 분리합니다. 전용반 정렬에는 운영 학급만 쓰고 혼합반은 구성별로 표시합니다. 두 시점의 수치가 있어야 증감을 계산합니다.
 - 1~2월의 다음 입학은 그해 3월 기준입니다. 모집 단계는 별도 확인합니다. 보고서는 새 파일로만 저장합니다.
 
-### 1.14.0 사용 안내
+### 1.15.0 사용 안내
 
 - `python kinderinfo.py daycare 26290 --json` 또는 MCP `daycare_age_classes`, Python `kaic_kinder_core.collect_daycare_region`로 시군구 한 곳을 확인합니다. 직접 조회에는 별도 030 승인 키 `CHILDCARE_API_KEY`가 필요합니다.
 - `--snapshot 폴더`는 검토한 공개 상세 자료를 읽습니다. `--roster 명부.csv`로 같은 시점의 명부를 대조합니다. [입력 열과 제한](skill/kaic-kinder-info/references/sources-and-access.md)을 확인하세요.
 - 유치원 지역 공시의 성공·실패를 명령 단위로 공유합니다. 불필요한 타 지역 새 차수 자동 조회와 네트워크 재시도를 중단했습니다.
+
+### 1.15.0 사용 안내
+
+- `diff "부산 남구" "대천유치원" --year 2026 --age 3 --json`은 같은 해 1·2차를, `trend "부산 남구" "대천유치원" --year 2026 --round 2 --periods 3`은 같은 차수를 연도별로 비교합니다. 기준일은 정기 공시 차수의 기준일입니다. 같은 차수도 나중에 정정될 수 있습니다.
+- `search --road --json` 배열에 _route를 추가했습니다. 실패 기관은 성공 행 뒤에 별도로 붙습니다. 순위·반경·표시 제한 계산에서 제외합니다.
+- `python kinderinfo.py recruitment tests/examples/recruitment.json`은 가상 모집표의 66명 중 60명을 검산합니다. MCP `kindergarten_recruitment`도 같은 기능입니다. 원문을 검토한 입력 파일이 필요합니다.

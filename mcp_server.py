@@ -307,7 +307,7 @@ def save_shortlist(region: str = "", names: str = "", show: bool = False,
 
 @mcp.tool()
 def kindergarten_trend(region: str = "", names: str = "",
-                       periods: int = 5) -> str:
+                       periods: int = 5, age: int = 3, year: int = 0, round: int = 0) -> str:
     """후보 유치원들의 **추이** — 충원율·만3세 전용반 원아·혼합반 원아·전체 원아/정원·교사 근속
     1년 미만 비율을 최근 N개 공시 차수(기본 5개 ≈ 3년)로 보여준다.
     "추세/추이/변화 어때?", "좋아지고 있어?" 류 질문에 사용.
@@ -317,7 +317,11 @@ def kindergarten_trend(region: str = "", names: str = "",
         names: 쉼표로 구분한 유치원명들. 비우면 저장 후보 사용
         periods: 차수 개수 (기본 5)
     """
-    args = ["trend"]
+    args = ["trend", "--age", str(age)]
+    if year:
+        args.extend(["--year", str(year)])
+    if round:
+        args.extend(["--round", str(round)])
     if region and names:
         args += [region, names]
     if periods and periods != 5:
@@ -326,7 +330,8 @@ def kindergarten_trend(region: str = "", names: str = "",
 
 
 @mcp.tool()
-def kindergarten_diff(region: str = "", names: str = "") -> str:
+def kindergarten_diff(region: str = "", names: str = "", age: int = 3,
+                      year: int = 0, round: int = 0) -> str:
     """최신 두 공시 차수 사이의 후보 변화만 추려 보여준다. 새 공시가 게시된
     직후 "우리 후보 뭐 바뀌었어?" 류 질문에 사용.
 
@@ -334,7 +339,11 @@ def kindergarten_diff(region: str = "", names: str = "") -> str:
         region: 지역. **비우면 저장된 후보 사용**
         names: 쉼표로 구분한 유치원명들. 비우면 저장 후보 사용
     """
-    args = ["diff"]
+    args = ["diff", "--age", str(age)]
+    if year:
+        args.extend(["--year", str(year)])
+    if round:
+        args.extend(["--round", str(round)])
     if region and names:
         args += [region, names]
     return _run(*args)
@@ -401,6 +410,16 @@ def daycare_age_classes(region: str, fresh: bool = False, snapshot: str = "", ro
         args.extend(["--roster", roster])
     if fresh:
         args.append("--fresh")
+    return _run(*args)
+
+
+@mcp.tool()
+def kindergarten_recruitment(file: str, year: int = 0, age: int = 0, stage: str = "") -> str:
+    """사용자가 지정한 검토 자료에서 동일 단계의 연령별 모집인원을 검산한다."""
+    args = ["recruitment", file]
+    for option, value in [("--year", year), ("--age", age), ("--stage", stage)]:
+        if value:
+            args.extend([option, str(value)])
     return _run(*args)
 
 

@@ -149,20 +149,21 @@ def _find_row(data, name, addr_hint):
 
 
 # ------------------------------------------------------------------ series
-def series(sido_code, name, addr, timings=None, delay=0.3):
+def series(sido_code, name, addr, timings=None, delay=0.3, fetcher=None):
     """유치원 1곳의 차수별 지표 시리즈.
 
     반환: [{"timing","label","정원","원아","충원율","원아3","원아4","원아5","혼합원아",
             "교사","근속1년미만"} | 값 없으면 None 필드] — 차수 오름차순.
     addr 의 앞 두 토큰(시도+시군구)을 동명이원 구분 힌트로 쓴다.
     """
+    fetcher = fetcher or fetch_bulk
     timings = timings or recent_timings()
     hint = " ".join(str(addr or "").split()[:2])
     out = []
     for t in timings:
         row = {"timing": t, "label": timing_label(t)}
         try:
-            g = fetch_bulk(sido_code, t, "05")
+            g = fetcher(sido_code, t, "05")
             r = _find_row(g, name, hint)
             if not r:
                 row["오류"] = "기본정보 기관 일치 미확인"
@@ -176,6 +177,11 @@ def series(sido_code, name, addr, timings=None, delay=0.3):
                         count = 0
                     pupils.append(count)
                 cap = _num(r[h.index("인가총정원수")])
+                for prefix, col in (("학급3", "만3세학급수"), ("학급4", "만4세학급수"),
+                                    ("학급5", "만5세학급수"), ("혼합학급", "혼합학급수"),
+                                    ("정원3", "3세정원수"), ("정원4", "4세정원수"),
+                                    ("정원5", "5세정원수"), ("혼합정원", "혼합정원수")):
+                    row[prefix] = _num(r[h.index(col)]) if col in h else None
                 row["정원"] = cap
                 row["원아"] = sum(pupils) if None not in pupils else None
                 row["충원율"] = round(100 * row["원아"] / cap) if cap and row["원아"] is not None else None
@@ -186,7 +192,7 @@ def series(sido_code, name, addr, timings=None, delay=0.3):
         except BulkError as e:
             row["오류"] = str(e)
         try:
-            g = fetch_bulk(sido_code, t, "07")
+            g = fetcher(sido_code, t, "07")
             r = _find_row(g, name, hint)
             if not r:
                 row["근속오류"] = "근속 기관 일치 미확인"
