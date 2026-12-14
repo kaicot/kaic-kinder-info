@@ -26,7 +26,7 @@ import urllib.request
 from datetime import datetime, timedelta
 from pathlib import Path
 
-__version__ = "1.13.4"
+__version__ = "1.13.5"
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 sys.stderr.reconfigure(encoding="utf-8", errors="replace")
@@ -216,8 +216,8 @@ AGE_CLASSES = (3, 4, 5)
 
 
 def next_admission_year(today=None):
-    """다음에 지원 가능한 학년도. 접수가 전해 11월이라 '현재연도+1'이 기준."""
-    return (today or datetime.now()).year + 1
+    """가장 가까운 3월 입학 학년도. 정기접수 가능 여부는 별도 확인."""
+    return current_school_year(today) + 1
 
 
 def current_school_year(today=None):
@@ -251,21 +251,19 @@ def resolve_target_age():
                  "설정하세요. (예: CHILD_BIRTH_YM=2020-01)")
     parsed = parse_birth_ym(raw)
     if not parsed:
-        sys.exit(f"[오류] CHILD_BIRTH_YM 형식이 올바르지 않습니다: '{raw}' "
-                 f"(YYYY-MM 형태로 적어주세요)")
-    birth_year, birth_month = parsed
+        sys.exit("[오류] CHILD_BIRTH_YM 형식을 확인하세요 (YYYY-MM).")
+    birth_year, _ = parsed
     year = next_admission_year()
     age = age_class_for(birth_year, year)
     if age < min(AGE_CLASSES):
         first = birth_year + 4
-        sys.exit(f"[안내] {birth_year}년 {birth_month}월생은 아직 유치원 입학 "
+        sys.exit(f"[안내] 아직 유치원 입학 "
                  f"대상이 아닙니다. 만3세반 입학은 {first}학년도이고 "
                  f"처음학교로 접수는 {first - 1}년 11월경입니다.")
     if age > max(AGE_CLASSES):
-        sys.exit(f"[안내] {birth_year}년 {birth_month}월생은 {year}학년도 기준 "
+        sys.exit(f"[안내] {year}학년도 기준 "
                  f"유치원 연령(만3~5세)을 넘었습니다.")
-    note = (f"{birth_year}년 {birth_month}월생 → {year}학년도 만{age}세반 대상 "
-            f"(처음학교로 접수: {year - 1}년 11월경)")
+    note = f"{year}학년도 만{age}세반 대상 (현재 접수 여부 별도 확인)"
     return age, note
 
 
@@ -279,7 +277,7 @@ def requested_school_year(args):
         if not parsed:
             sys.exit("[오류] --target 을 쓰려면 .env 에 "
                      "CHILD_BIRTH_YM=YYYY-MM 을 설정하세요.")
-        return parsed[0] + 4
+        return parsed[0] + 4 if getattr(args, "cmd", "hours") == "hours" else next_admission_year()
     return current_school_year()
 
 
@@ -613,18 +611,29 @@ def resolve_region(text, auto_discover=True):
 
 
 # --------------------------------------------------------- derived metrics
+def shown(value):
+    return "미확인" if value is None else value
+
+
+def complete_sum(values):
+    values = list(values)
+    return sum(values) if values and None not in values else None
+
+
 def total_pupils(b):
-    vals = [to_int(b.get(k)) for k in
-            ("ppcnt3", "ppcnt4", "ppcnt5", "mixppcnt", "shppcnt")]
-    vals = [v for v in vals if v is not None]
-    return sum(vals) if vals else None
+    counts = []
+    for group in ("3", "4", "5", "mix", "sh"):
+        prefix, suffix = ("", group) if group.isdigit() else (group, "")
+        n = to_int(b.get(prefix + "ppcnt" + suffix))
+        if n is None and to_int(b.get(prefix + "clcnt" + suffix)) == 0:
+            n = 0
+        counts.append(n)
+    return complete_sum(counts)
 
 
 def total_classes(b):
-    vals = [to_int(b.get(k)) for k in
-            ("clcnt3", "clcnt4", "clcnt5", "mixclcnt", "shclcnt")]
-    vals = [v for v in vals if v is not None]
-    return sum(vals) if vals else None
+    return complete_sum(to_int(b.get(key)) for key in
+                        ("clcnt3", "clcnt4", "clcnt5", "mixclcnt", "shclcnt"))
 
 
 def fill_rate(b):
@@ -794,15 +803,15 @@ def cmd_home(args):
         sys.exit("[오류] route.py 를 찾을 수 없습니다. 저장소에서 함께 받아주세요.")
     if args.show or not args.link:
         h = home_coords()
-        print(f"집 좌표: {h[0]}, {h[1]}" if h else
+        print("집 좌표 설정됨" if h else
               "집 좌표가 없습니다.\n"
               "  네이버지도에서 집을 찾아 [공유] 링크를 복사한 뒤:\n"
               '    python kinderinfo.py home "https://naver.me/XXXXXX"')
         return
     try:
         lat, lng = rt.coords_from_map_link(args.link)
-    except rt.RouteError as e:
-        sys.exit(f"[오류] {e}")
+    except rt.RouteError:
+        sys.exit("[오류] 지도 링크에서 위치를 확인하지 못했습니다.")
 
     lines, done = [], False
     if ENV_FILE.exists():
@@ -818,18 +827,17 @@ def cmd_home(args):
     ENV_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
     global _env_cache
     _env_cache = None
-    print(f"집 좌표를 저장했습니다: {lat},{lng}")
+    print("집 좌표를 저장했습니다.")
     print("이제 search --near / --road 로 집 기준 거리를 쓸 수 있습니다.")
 
 
 def bus_note(bus_row):
     """통학차량 운행 여부. 운행하면 거리보다 노선이 중요해진다."""
-    if not bus_row:
-        return None
-    if bus_row.get("vhcl_oprn_yn") == "Y":
-        n = to_int(bus_row.get("opra_vhcnt")) or 0
-        return f"운행 {n}대 (노선 정보는 미공시)"
-    return "미운행 — 자차·도보 등하원"
+    status = (bus_row or {}).get("vhcl_oprn_yn")
+    if status == "Y":
+        n = to_int(bus_row.get("opra_vhcnt"))
+        return "운행" + (f" {n}대" if n is not None else " (대수 미확인)")
+    return "미운행" if status == "N" else "미확인"
 
 
 def is_annex(b):
@@ -956,6 +964,45 @@ def area_per_pupil(c, b):
 
 
 # ----------------------------------------------------------- data assembly
+def disclosure(row):
+    value = str(row.get("pbnttmng") or "")
+    return value if re.fullmatch(r"[0-9]{4}[12]", value) else ""
+
+
+def period_label(row):
+    return fmt_pbnttmng(disclosure(row)) if disclosure(row) else "차수 미확인"
+
+
+def candidates(regions, names, fresh):
+    found = []
+    for name in names:
+        try:
+            found.append(find_kinder(regions, name, fresh=fresh))
+        except (SystemExit, ApiError):
+            print(f"⚠ 후보 미확인 (조회 실패 또는 이름 불명확) · {name}", file=sys.stderr)
+    if not found:
+        sys.exit("[오류] 확인된 후보가 없습니다.")
+    return found
+
+
+def age_cell(row, age, detail=None):
+    parts = []
+    count = to_int(row.get(f"clcnt{age}"))
+    cap = to_int(row.get(f"ag{age}fpcnt"))
+    pupils = to_int(row.get(f"ppcnt{age}"))
+    if count and count > 0:
+        parts.append(f"전용 {count}학급/{shown(pupils)}명/{shown(cap)}명")
+    elif count is None or cap or pupils:
+        parts.append("전용반 미확인")
+    if isinstance(detail, dict):
+        for label, v in mixed_classes_for_age(detail, age):
+            parts.append(f"혼합 {label.replace('-', '~')} {v['학급']}학급/"
+                         f"{shown(v.get('현원'))}명/{shown(v.get('정원'))}명*")
+    elif detail == "unverified":
+        parts.append("혼합반 구성 미확인")
+    return " · ".join(parts).replace("미확인명", "미확인") or "전용반 없음"
+
+
 def region_basic(regions, fresh=False):
     """지역 목록의 basicInfo2 레코드 전부 (시군구명 부착)."""
     out = []
@@ -1042,6 +1089,7 @@ def cmd_search(args):
     age, target_note = resolve_search_age(args)
     regions = resolve_region(args.region)
     rows = region_basic(regions, fresh=args.fresh)
+    basis = max(map(disclosure, rows), default="")
     if args.name:
         q = args.name.replace(" ", "")
         rows = [r for r in rows
@@ -1049,7 +1097,9 @@ def cmd_search(args):
     if args.estab:
         rows = [r for r in rows
                 if str(r.get("establish", "")).startswith(args.estab)]
-    age_details = {}   # kindercode -> 웹 학급표 | "unverified"
+    stale = [r for r in rows if not basis or disclosure(r) != basis]
+    rows = [r for r in rows if basis and disclosure(r) == basis]
+    age_details = {}
     if age:
         kept = []
         kinderweb = None
@@ -1061,74 +1111,86 @@ def cmd_search(args):
                 pass
         for r in rows:
             code = r.get("kindercode")
-            direct = ((to_int(r.get(f"clcnt{age}")) or 0) > 0 or
-                      (to_int(r.get(f"ag{age}fpcnt")) or 0) > 0)
-            if direct:
+            count = to_int(r.get(f"clcnt{age}"))
+            mixed = to_int(r.get("mixclcnt"))
+            keep = (count != 0 or to_int(r.get(f"ag{age}fpcnt")) or
+                    to_int(r.get(f"ppcnt{age}")))
+            if mixed != 0:
+                detail = "unverified"
+                if kinderweb and code and mixed:
+                    try:
+                        data = kinderweb.get_age_classes(code, fresh=args.fresh)
+                        if (kinderweb.matches_period(data, basis)
+                                and sum((v.get("학급") or 0) for key, v in data["학급"].items()
+                                        if key in {"3-4세", "4-5세", "3-5세"}) == mixed):
+                            detail = data
+                    except (kinderweb.WebError, KeyError, TypeError, ValueError):
+                        pass
+                age_details[code] = detail
+                keep = keep or detail == "unverified" or mixed_classes_for_age(detail, age)
+            if keep:
                 kept.append(r)
-                continue
-            if (to_int(r.get("mixclcnt")) or 0) <= 0:
-                continue
-            if kinderweb is None:
-                age_details[code] = "unverified"
-                kept.append(r)  # 불확실할 때는 후보를 조용히 버리지 않는다
-                continue
-            try:
-                detail = kinderweb.get_age_classes(code, fresh=args.fresh)
-                if mixed_classes_for_age(detail, age):
-                    age_details[code] = detail
-                    kept.append(r)
-            except kinderweb.WebError:
-                age_details[code] = "unverified"
-                kept.append(r)  # 화면 개편/네트워크 실패도 누락보다 경고가 안전하다
         rows = kept
 
-    home = home_coords()
+    home = home_coords() if args.near is not None or args.road or args.sort == "dist" else None
+    failed = []
     road = {}   # kindercode -> (km, 분, 우회율)
-    if args.near or args.road:
+    if args.near is not None or args.road or args.sort == "dist":
         if not home:
             sys.exit("[오류] 집 좌표가 필요합니다. 네이버지도에서 집을 찾아 "
                      "[공유] 링크를 복사한 뒤 아래를 실행하세요.\n"
                      '  python kinderinfo.py home "https://naver.me/XXXXXX"')
-        limit = args.near or 1e9
-        # 도로 조회는 비싸므로 직선거리로 넉넉히 거른 뒤(2배) 남은 곳만 부른다.
-        # 직선으로는 멀어 보여도 도로로 가까운 곳을 놓치지 않기 위함.
-        prelim = limit * 2 if args.road else limit
-        rows = [r for r in rows if (distance_from_home(r) or 1e9) <= prelim]
+        limit = args.near if args.near is not None else float("inf")
+        if limit < 0:
+            sys.exit("[오류] 음수 반경은 사용할 수 없습니다.")
+        distances = {r["kindercode"]: distance_from_home(r) for r in rows}
+        if not args.road:
+            rows = [r for r in rows if distances[r["kindercode"]] is not None and
+                    distances[r["kindercode"]] <= limit]
         if args.road:
             rt = load_route()
             if not rt:
                 sys.exit("[오류] route.py 를 찾을 수 없습니다.")
             print(f"  [경로] {len(rows)}곳 자차 경로 조회 중...", file=sys.stderr)
             for r in rows:
-                road[r["kindercode"]] = road_from_home(r)
-            if args.near:
-                rows = [r for r in rows
-                        if (road[r["kindercode"]][0] or
-                            distance_from_home(r) or 1e9) <= limit]
-
-    size_key = f"ag{age or 3}fpcnt"
+                code = r["kindercode"]
+                straight = distances[code]
+                if straight is not None and straight > limit * 2:
+                    continue
+                try:
+                    road[code] = road_from_home(r)
+                except (OSError, ValueError, rt.RouteError):
+                    road[code] = (None, None, None)
+                if road[code][0] is None:
+                    failed.append(r)
+            rows = [r for r in rows if r["kindercode"] in road
+                    and road[r["kindercode"]][0] is not None
+                    and road[r["kindercode"]][0] <= limit]
 
     def age_capacity(r):
-        cap = to_int(r.get(size_key)) or 0
-        detail = age_details.get(r.get("kindercode"))
-        if isinstance(detail, dict) and age:
-            cap += sum(v.get("정원") or 0 for _, v in mixed_classes_for_age(detail, age))
-        return cap
+        if (to_int(r.get(f"clcnt{age or 3}")) or 0) > 0:
+            cap = to_int(r.get(f"ag{age or 3}fpcnt"))
+            if cap is not None:
+                return cap
+        return -1
 
     keyf = {
         "name": lambda r: str(r.get("kindername", "")),
         "size": lambda r: -age_capacity(r),
         "size3": lambda r: -age_capacity(r),   # 구 옵션 별칭
-        "fill": lambda r: -(fill_rate(r) or -1),
-        "dist": (lambda r: (road.get(r["kindercode"], (None,))[0]
-                            or distance_from_home(r) or 1e9)) if road else
-                (lambda r: distance_from_home(r)
-                 if distance_from_home(r) is not None else 1e9),
+        "fill": lambda r: -fill_rate(r) if fill_rate(r) is not None else 1,
+        "dist": lambda r: road[r["kindercode"]][0] if args.road else distances[r["kindercode"]],
     }[args.sort]
     rows.sort(key=keyf)
+    total = len(rows)
     if args.limit:
         rows = rows[:args.limit]
 
+    for reason, group in (("다른 차수·미확인", stale), ("자차 경로 미확인", failed)):
+        if group:
+            print(f"{reason} {len(group)}곳 (순위 제외) · " + ", ".join(
+                f"{r['kindername']}({period_label(r)})" for r in group),
+                file=sys.stderr if args.json else sys.stdout)
     if args.json:
         out = []
         for r in rows:
@@ -1139,9 +1201,8 @@ def cmd_search(args):
         print(json.dumps(out, ensure_ascii=False, indent=1))
         return
     reg_label = ", ".join(dict.fromkeys(n for _, _, n in regions))
-    pb = fmt_pbnttmng(rows[0].get("pbnttmng")) if rows else ""
-    print(f"# 유치원 검색: {reg_label} — {len(rows)}곳"
-          + (f" ({pb} 기준)" if pb else ""))
+    pb = fmt_pbnttmng(basis) if basis else "차수 미확인"
+    print(f"# 유치원 검색: {reg_label} — 기본정보 {pb} · 조건 일치 {total}곳 · 표시 {len(rows)}곳")
     if target_note:
         print(f"대상: {target_note}")
     flt = []
@@ -1169,28 +1230,20 @@ def cmd_search(args):
         if road:
             km, mins, ratio = road.get(r["kindercode"], (None, None, None))
             road_cell = ("| {} ".format(
-                f"{km:.2f}km/{mins:.0f}분" + (f" ({ratio:.1f}배{'⚠' if ratio >= 2 else ''})"
+                f"{km:.2f}km/" + (f"{mins:.0f}분" if mins is not None else "시간 미확인")
+                + (f" ({ratio:.1f}배{'⚠' if ratio >= 2 else ''})"
                                              if ratio else "")
                 if km is not None else "-"))
         if age:
-            detail = age_details.get(r.get("kindercode"))
-            if detail == "unverified":
-                cell = "혼합반 구성 미확인 ⚠"
-            elif isinstance(detail, dict):
-                cell = mixed_age_summary(detail, age, compact=True)
-            else:
-                cell = (f"{to_int(r.get(f'clcnt{age}')) or 0}학급/"
-                        f"{to_int(r.get(f'ppcnt{age}')) or 0}명/"
-                        f"{to_int(r.get(f'ag{age}fpcnt')) or 0}명")
+            cell = age_cell(r, age, age_details.get(r.get("kindercode")))
         else:
-            cell = "/".join(str(to_int(r.get(f"clcnt{a}")) or 0)
-                            for a in AGE_CLASSES)
-        mix = to_int(r.get("mixclcnt")) or 0
+            cell = "/".join(str(shown(to_int(r.get(f"clcnt{a}")))) for a in AGE_CLASSES)
+        mix = shown(to_int(r.get("mixclcnt")))
         tp, cap, fr = total_pupils(r), to_int(r.get("prmstfcnt")), fill_rate(r)
-        whole = f"{tp}/{cap}" + (f" ({fr}%)" if fr is not None else "")
+        whole = f"{shown(tp)}/{shown(cap)}" + (f" ({fr}%)" if fr is not None else "")
         print(f"| {md_escape(r.get('kindername'))} {dist_cell}{road_cell}| {r.get('_sgg_name')} "
               f"| {r.get('establish')} | {cell} "
-              f"| {mix or '-'} | {whole} | {r.get('opertime') or '-'} "
+              f"| {mix} | {whole} | {r.get('opertime') or '-'} "
               f"| {r.get('telno') or '-'} |")
     print()
     if age:
@@ -1246,8 +1299,8 @@ def mixed_age_summary(age_classes, age, compact=False):
     if not found:
         return None
     parts = [f"{key.replace('-', '~')} {v['학급']}학급" for key, v in found]
-    cap = sum(v.get("정원") or 0 for _, v in found)
-    current = sum(v.get("현원") or 0 for _, v in found)
+    cap = shown(complete_sum(v.get("정원") for _, v in found))
+    current = shown(complete_sum(v.get("현원") for _, v in found))
     if compact:
         return (f"혼합 {sum(v['학급'] for _, v in found)}학급/"
                 f"{current}명/{cap}명*")
@@ -1264,9 +1317,37 @@ def age_classes_table_lines(age_classes):
     lines = ["| 구분 | 학급 | 현원 | 정원 |", "|---|---:|---:|---:|"]
     for key, label in labels:
         v = classes.get(key) or {}
-        lines.append(f"| {label} | {v.get('학급') or '-'} | "
-                     f"{v.get('현원') or '-'} | {v.get('정원') or '-'} |")
+        lines.append(f"| {label} | {shown(v.get('학급'))} | "
+                     f"{shown(v.get('현원'))} | {shown(v.get('정원'))} |")
     return lines
+
+
+def gather_web(code, fresh):
+    import kinderweb
+    result = {"failures": []}
+    for field in ("age_classes", "costs", "violations", "evaluation"):
+        try:
+            result[field] = getattr(kinderweb, "get_" + field)(code, fresh=fresh)
+        except Exception:
+            result["failures"].append(field)
+    return result
+
+
+def age_fee(costs, age):
+    parts = []
+    for key in ("교육과정", "방과후"):
+        total = next((v for label, v in (costs.get(key) or {}).items()
+                      if label.startswith("합계")), {})
+        amount = total.get("금액", {}).get(age)
+        if amount is not None:
+            cycle = total.get("결제주기")
+            parts.append((key, amount, cycle if cycle and cycle != "-" else "주기 미확인"))
+    if not parts:
+        return "미확인"
+    if len(parts) == 2 and parts[0][2] == parts[1][2] and parts[0][2] != "주기 미확인":
+        return f"{parts[0][2]} {sum(p[1] for p in parts):,}원"
+    return ("부분 금액 · " if len(parts) < 2 else "") + " · ".join(
+        f"{key} {amount:,}원/{cycle}" for key, amount, cycle in parts)
 
 
 def render_web_extras(b, out=None, fresh=False):
@@ -1320,8 +1401,7 @@ def render_web_extras(b, out=None, fresh=False):
         c = kinderweb.get_costs(code, fresh=fresh)
         if out is not None:
             out["costs"] = c
-        for name, key in (("교육과정 원비 합계(월)", "교육과정"),
-                          ("방과후 원비 합계(월)", "방과후")):
+        for name, key in (("교육과정 원비 합계", "교육과정"), ("방과후 원비 합계", "방과후")):
             line = _cost_total_line(c[key])
             if line:
                 print(f"- **{name}**: {line}")
@@ -1338,13 +1418,13 @@ def render_web_extras(b, out=None, fresh=False):
                 cyc = (f"/{row['결제주기']}"
                        if row.get("결제주기") and row["결제주기"] != "-" else "")
                 paid.append(f"{tname} {label} {amt}{cyc}")
-        print(f"- **부담금 있는 항목**: {' · '.join(paid) if paid else '없음(전액 학부모 부담 0원)'}")
+        print(f"- **부담금 있는 항목**: {' · '.join(paid) if paid else '양수 금액 확인 안 됨'}")
         sp = c.get("특성화")
         if sp is None:
             print("- 특성화 활동비: 표를 읽지 못했습니다(화면 변경 가능성) — 원본에서 확인")
         elif sp:
-            fee = sum(p["월부담금"] or 0 for p in sp)
-            note = "전액 무료" if fee == 0 else f"월 부담금 합계 {fee:,}원"
+            fee = complete_sum(p.get("월부담금") for p in sp)
+            note = "합계 미확인" if fee is None else f"월 부담금 합계 {fee:,}원"
             print(f"- **특성화 활동**: {len(sp)}개 프로그램, {note}")
         print("- ※ 0원 = 과정은 운영하되 학부모 부담 없음 / '-' = 해당 연령 과정 없음")
         print(f"  - 기준: {c.get('기준') or '?'} · 원본: {c['url']}")
@@ -1391,13 +1471,6 @@ def gather_extended(b, fresh=False):
                                       b.get("_sido"), fresh=fresh)
     except Exception as e:  # noqa: BLE001
         out["bus"] = {"error": str(e)}
-    if home_coords() and coords_of(b):
-        try:
-            import traffic_safety
-            out["traffic"] = traffic_safety.analyze(
-                home_coords(), coords_of(b), fresh=fresh)
-        except Exception as e:  # noqa: BLE001
-            out["traffic"] = {"error": str(e)}
     if is_annex(b):
         try:
             import schoolinfo
@@ -1412,10 +1485,11 @@ def gather_extended(b, fresh=False):
 def bus_crosscheck(live, api_row):
     api_operates = bool(api_row and api_row.get("vhcl_oprn_yn") == "Y")
     api_count = to_int(api_row.get("opra_vhcnt")) if api_row else None
-    if not isinstance(live, dict) or live.get("error"):
+    if (not api_row or api_row.get("vhcl_oprn_yn") not in ("Y", "N")
+            or not isinstance(live, dict) or live.get("error")):
         return "한쪽 출처 조회 불가"
     if live.get("status") in ("not_found", "ambiguous"):
-        return "출처 간 불일치" if api_operates else "양쪽 모두 미운영"
+        return "등록 정보 미확인"
     live_count = live.get("vehicle_count")
     if not api_operates and (live_count or 0) > 0:
         return "추가 등록 확인(유치원알리미와 불일치)"
@@ -1473,19 +1547,6 @@ def extended_lines(b, ext, sections=None):
         if bus.get("companion_training"):
             lines.append("  - 동승자 교육: " + " · ".join(
                 f"{k} {v}명" for k, v in bus["companion_training"].items()))
-    tr = ext.get("traffic") or {}
-    if tr.get("error"):
-        lines.append(f"- ⚠ 자차 경로 교통안전 분석 실패: {tr['error']}")
-    elif tr:
-        minute_text = f"{tr['minutes']:.1f}분" if tr["minutes"] < 1 else f"{tr['minutes']:.0f}분"
-        lines.append(f"- **자차 경로 교통안전**: 도로 {tr['road_km']:.2f}km / {minute_text} · "
-                     f"경로상 공식 사고다발지 {len(tr['route_hits'])}곳 · "
-                     f"유치원 출입구 포함 {len(tr['entrance_hits'])}곳")
-        if tr["route_hits"]:
-            for hit in tr["route_hits"][:5]:
-                lines.append(f"  - {hit['year']} {hit['name']} ({hit['accidents']}건, {hit['kind']})")
-        lines.append(f"  - 자료연도: {min(tr['years'])}~{max(tr['years'])} · "
-                     "0건은 안전 판정이 아니라 공식 사고다발지 선정 기준 비해당")
     ms = ext.get("mother_school")
     if isinstance(ms, dict) and ms.get("error"):
         lines.append(f"- ⚠ 모초등학교 정보 조회 실패: {ms['error']}")
@@ -1531,7 +1592,7 @@ def first_row(sections, ep):
     return v[0] if isinstance(v, list) and v else None
 
 
-def summary_items(b, sections, hours=None):
+def summary_items(b, sections, hours=None, age=3):
     """핵심 요약(파생 지표) 목록. profile 과 report 가 공유한다."""
     yow_row = first_row(sections, "yearOfWork")
     asp_row = first_row(sections, "afterSchoolPresent")
@@ -1541,10 +1602,8 @@ def summary_items(b, sections, hours=None):
     lsn_row = first_row(sections, "lessonDay")
     ts = tenure_stats(yow_row)
     items = [
-        ("만3세", f"{to_int(b.get('clcnt3')) or 0}학급 / 원아 "
-                  f"{to_int(b.get('ppcnt3')) or 0}명 / 정원 "
-                  f"{to_int(b.get('ag3fpcnt')) or 0}명"
-                  + (f" (학급당 {per_class(b, 3)}명)" if per_class(b, 3) else "")),
+        ("기본정보 공시", period_label(b)),
+        (f"만{age}세", age_cell(b, age)),
         ("정원 충원율", f"{fill_rate(b)}%" if fill_rate(b) is not None else None),
         ("교사 근속", (f"교사 {ts[0]}명, 추정 평균 {ts[1]}년 "
                       f"(1년 미만 {ts[2]}%, 6년 이상 {ts[3]}%)") if ts else None),
@@ -1553,10 +1612,7 @@ def summary_items(b, sections, hours=None):
         ("CCTV", (f"총 {safe_row.get('cctv_ist_total')}대 (실내 "
                   f"{safe_row.get('cctv_ist_in')} / 실외 {safe_row.get('cctv_ist_out')})")
          if safe_row and not is_empty(safe_row.get("cctv_ist_total")) else None),
-        ("통학차량", (f"운행 (운행 {to_int(bus_row.get('opra_vhcnt'))}대, "
-                     f"신고 {to_int(bus_row.get('dclr_vhcnt'))}대)")
-         if bus_row and bus_row.get("vhcl_oprn_yn") == "Y"
-         else ("미운행" if bus_row else None)),
+        ("통학차량", bus_note(bus_row)),
         ("방과후 참여율",
          f"{afterschool_rate(asp_row, b)}% (참여 "
          f"{afterschool_participants(asp_row)}명)"
@@ -1564,13 +1620,6 @@ def summary_items(b, sections, hours=None):
         ("등원 가능일수", attendance_note(lsn_row, b)),
     ]
     items.extend(hours_summary_items(b, asp_row, hours))
-    items.extend([
-        ("집에서 직선거리",
-         (f"{fmt_km(distance_from_home(b))} (언덕·도로 무시한 하한값)"
-          if distance_from_home(b) is not None else None)),
-        ("집에서 자차", road_note(b)),
-        ("통학차량 관점", bus_note(bus_row)),
-    ])
     return items
 
 
@@ -1588,21 +1637,8 @@ def cmd_profile(args):
         for ep, v in sections.items():
             out[ep] = v if isinstance(v, list) else {"status": v}
         if use_web:
-            try:
-                import kinderweb
-                out["web"] = {
-                    "age_classes": kinderweb.get_age_classes(
-                        b["kindercode"], fresh=args.fresh),
-                    "violations": kinderweb.get_violations(
-                        b["kindercode"], fresh=args.fresh),
-                    "costs": kinderweb.get_costs(
-                        b["kindercode"], fresh=args.fresh),
-                    "evaluation": kinderweb.get_evaluation(
-                        b["kindercode"], fresh=args.fresh),
-                    "hours": hours,
-                }
-            except Exception as e:  # noqa: BLE001 — 부가 정보라 본체를 막지 않는다
-                out["web"] = {"error": str(e)}
+            out["web"] = gather_web(b["kindercode"], args.fresh)
+            out["web"]["hours"] = hours
         if extended is not None:
             out["extended"] = extended
         print(json.dumps(out, ensure_ascii=False, indent=1))
@@ -1694,7 +1730,7 @@ def compare_table_lines(kinders, aux, age, extra_rows=(), hours_map=None):
     lines = []
 
     def metric_row(label, fn):
-        cells = " | ".join(md_escape(fn(k) or "-") for k in kinders)
+        cells = " | ".join(md_escape(shown(fn(k))) for k in kinders)
         lines.append(f"| {label} | {cells} |")
 
     def ten(k):
@@ -1705,10 +1741,7 @@ def compare_table_lines(kinders, aux, age, extra_rows=(), hours_map=None):
 
     def bus(k):
         r = aux[k["kindercode"]].get("schoolBus")
-        if not r:
-            return None
-        return (f"운행 {to_int(r.get('opra_vhcnt'))}대"
-                if r.get("vhcl_oprn_yn") == "Y" else "미운행")
+        return bus_note(r)
 
     def cctv(k):
         r = aux[k["kindercode"]].get("safetyEdu")
@@ -1768,14 +1801,17 @@ def compare_table_lines(kinders, aux, age, extra_rows=(), hours_map=None):
             hours_map.get(k["kindercode"]), "late_care"))
     else:
         metric_row("공시 전체 운영범위", lambda k: k.get("opertime"))
+    metric_row("기본정보 공시", period_label)
+    metric_row("보조 공시 차수", lambda k: " · ".join(
+        f"{ep} {period_label(v)}" if v else f"{ep} 미확인"
+        for ep, v in aux[k["kindercode"]].items()))
     metric_row(f"만{age}세 학급수", lambda k: to_int(k.get(f"clcnt{age}")))
     metric_row(f"만{age}세 원아/정원",
-               lambda k: (f"{to_int(k.get(f'ppcnt{age}')) or 0}/"
-                          f"{to_int(k.get(f'ag{age}fpcnt')) or 0}명"))
+               lambda k: age_cell(k, age))
     metric_row(f"만{age}세 학급당 원아", lambda k: per_class(k, age))
     metric_row("혼합연령 학급수", lambda k: to_int(k.get("mixclcnt")))
     metric_row("전체 원아/정원",
-               lambda k: f"{total_pupils(k)}/{to_int(k.get('prmstfcnt'))}명")
+               lambda k: f"{shown(total_pupils(k))}/{shown(to_int(k.get('prmstfcnt')))}명")
     metric_row("충원율", lambda k: f"{fill_rate(k)}%" if fill_rate(k) is not None else None)
     metric_row("교사 근속", ten)
     metric_row(f"만{age}세 정규 수업일수", lesson_days)
@@ -1785,9 +1821,6 @@ def compare_table_lines(kinders, aux, age, extra_rows=(), hours_map=None):
     metric_row("CCTV", cctv)
     metric_row("통학차량", bus)
     metric_row("방과후 참여율", afsc)
-    if home_coords():
-        metric_row("집에서 직선거리", lambda k: fmt_km(distance_from_home(k)))
-        metric_row("집에서 자차(도로)", road_note)
     metric_row("통학차량 관점",
                lambda k: (bus_note(aux[k["kindercode"]].get("schoolBus")) or "")
                .replace("**", ""))
@@ -1806,13 +1839,13 @@ def cmd_compare(args):
     names = [n.strip() for n in args.names.split(",") if n.strip()]
     if len(names) < 2:
         sys.exit("[오류] compare 는 쉼표로 구분한 2곳 이상이 필요합니다.")
-    kinders = [find_kinder(regions, n, fresh=args.fresh) for n in names]
+    kinders = candidates(regions, names, args.fresh)
     aux = gather_compare_aux(kinders, fresh=args.fresh)
     school_year = requested_school_year(args)
     hours_map = {k["kindercode"]: gather_hours(
         k, school_year, fresh=args.fresh) for k in kinders}
 
-    print(f"# 유치원 비교 ({fmt_pbnttmng(kinders[0].get('pbnttmng'))} 기준)")
+    print(f"# 유치원 비교 ({school_year}학년도 · 공시 차수는 기관·항목별 확인)")
     if target_note:
         print(f"대상: {target_note}")
     print()
@@ -1933,7 +1966,7 @@ def cmd_trend(args):
     region, names_str = region_names_or_shortlist(args)
     regions = resolve_region(region)
     names = [n.strip() for n in names_str.split(",") if n.strip()]
-    kinders = [find_kinder(regions, n, fresh=args.fresh) for n in names]
+    kinders = candidates(regions, names, args.fresh)
     ser_map, timings = gather_series(kinders, args.periods)
     if args.json:
         print(json.dumps({k["kindername"]: ser_map[k["kindercode"]]
@@ -1957,7 +1990,7 @@ def cmd_diff(args):
     region, names_str = region_names_or_shortlist(args)
     regions = resolve_region(region)
     names = [n.strip() for n in names_str.split(",") if n.strip()]
-    kinders = [find_kinder(regions, n, fresh=args.fresh) for n in names]
+    kinders = candidates(regions, names, args.fresh)
     ser_map, timings = gather_series(kinders, 2)
     kb = load_bulk()
     print(f"# 후보 변화 — {kb.timing_label(timings[0])} → "
@@ -1980,8 +2013,7 @@ def cmd_diff(args):
             if p is None and c is None:
                 continue
             if p is None or c is None:
-                changes.append(f"{label}: {'-' if p is None else p} → "
-                               f"{'-' if c is None else c}")
+                print(f"- {label} 비교 불가 · {shown(p)} → {shown(c)}")
             elif p != c:
                 d = c - p
                 changes.append(f"{label}: {p} → {c} ({'+' if d > 0 else ''}{d}{unit})")
@@ -1989,8 +2021,12 @@ def cmd_diff(args):
                 same.append(label)
         for ch in changes:
             print(f"- {ch}")
+        for item in (prev, cur):
+            for key in ("오류", "근속오류"):
+                if key in item:
+                    print(f"- {item['label']} {key} · {item[key]}")
         if not changes:
-            print("- 변화 없음")
+            print("- 비교 가능 항목 변화 없음" if same else "- 비교 불가")
         elif same:
             print(f"- (변화 없음: {', '.join(same)})")
     print("\n새 공시 직후에 쓰면 후보들의 변동을 한눈에 봅니다. 큰 변동이 있으면 "
@@ -2054,12 +2090,6 @@ def visit_questions(b, sections, web, sched, age):
     if fr is not None and fr <= 40:
         qs.append(f"정원 대비 원아가 {fr}% 수준인데 특별한 이유가 있나요?")
 
-    _km, _mins, ratio = road_from_home(b)
-    if ratio and ratio >= 2.0:
-        qs.append(f"직선거리보다 도로가 {ratio:.1f}배 돌아갑니다"
-                  f"({_km:.1f}km, 약 {_mins:.0f}분). 등하원 동선이 어떻게 되나요? "
-                  f"원 앞 진입로가 일방통행인가요?")
-
     if bus and bus.get("vhcl_oprn_yn") == "Y":
         qs.append("통학차량 노선이 저희 동네를 지나나요? 차량에 동승 보호자가 있나요?")
     elif bus:
@@ -2109,7 +2139,7 @@ def cmd_report(args):
     names = [n.strip() for n in names_str.split(",") if n.strip()]
     if not 1 <= len(names) <= 4:
         sys.exit("[오류] report 는 쉼표로 구분한 유치원 1~4곳을 받습니다.")
-    kinders = [find_kinder(regions, n, fresh=args.fresh) for n in names]
+    kinders = candidates(regions, names, args.fresh)
     aux = gather_compare_aux(kinders, fresh=args.fresh)
 
     per = {}
@@ -2118,21 +2148,8 @@ def cmd_report(args):
         info = {"sections": gather_sections(k, fresh=args.fresh),
                 "web": None, "sched": None, "hours": None, "extended": None}
         if not args.no_web:
-            web = {}
-            try:
-                import kinderweb
-                web["age_classes"] = kinderweb.get_age_classes(
-                    code, fresh=args.fresh)
-                web["violations"] = kinderweb.get_violations(
-                    code, fresh=args.fresh)
-                web["costs"] = kinderweb.get_costs(code, fresh=args.fresh)
-                try:
-                    web["eval"] = kinderweb.get_evaluation(
-                        code, fresh=args.fresh)
-                except Exception:  # noqa: BLE001 — 평가는 곁가지
-                    pass
-            except Exception as e:  # noqa: BLE001 — 부가 정보
-                web["error"] = str(e)
+            web = gather_web(code, args.fresh)
+            web["eval"] = web.get("evaluation")
             info["web"] = web
             info["hours"] = gather_hours(k, school_year, fresh=args.fresh)
         if is_annex(k) and get_setting("NEIS_API_KEY"):
@@ -2159,7 +2176,7 @@ def cmd_report(args):
     w = L.append
     today = datetime.now().strftime("%Y-%m-%d")
     w(f"# 유치원 후보 브리핑 — {', '.join(k['kindername'] for k in kinders)}")
-    head = f"{today} 생성 · {fmt_pbnttmng(kinders[0].get('pbnttmng'))} 기준"
+    head = f"{today} 생성 · {school_year}학년도 · 공시 차수는 기관·항목별 확인"
     if target_note:
         head += f" · 대상: {target_note}"
     w(head)
@@ -2172,13 +2189,7 @@ def cmd_report(args):
         c = _web_of(k).get("costs")
         if not isinstance(c, dict):
             return None
-        total = 0
-        for key in ("교육과정", "방과후"):
-            t = next((v for kk, v in (c.get(key) or {}).items()
-                      if kk.startswith("합계")), None)
-            if t:
-                total += t["금액"].get(age) or 0
-        return f"월 {total:,}원"
+        return age_fee(c, age)
 
     def violation_cell(k):
         v = _web_of(k).get("violations")
@@ -2224,29 +2235,19 @@ def cmd_report(args):
     extra = []
     if not args.no_web:
         extra += [(f"만{age}세 포함 혼합반", mixed_cell),
-                  (f"원비 합계(만{age}세, 월)", fee_cell),
+                  (f"원비(만{age}세)", fee_cell),
                   ("시정명령 이력", violation_cell),
                   ("유치원 평가", eval_cell)]
     extra.append(("방학 합계(모초교 실측)", vacation_cell))
     if trend_map:
         extra.append(("충원율 추이(5개 차수)", fill_trend_cell))
     if getattr(args, "extended", False):
-        def traffic_cell(k):
-            tr = (per[k["kindercode"]].get("extended") or {}).get("traffic") or {}
-            if not tr or tr.get("error"):
-                return None
-            minute_text = (f"{tr['minutes']:.1f}분" if tr["minutes"] < 1
-                           else f"{tr['minutes']:.0f}분")
-            return (f"{tr['road_km']:.2f}km/{minute_text} · "
-                    f"경로 {len(tr['route_hits'])}곳 · 출입구 {len(tr['entrance_hits'])}곳")
-
         def bus_cell(k):
             info = per[k["kindercode"]]
             bus = (info.get("extended") or {}).get("bus") or {}
             return bus_crosscheck(bus, first_row(info["sections"], "schoolBus")) if bus else None
 
-        extra += [("자차 경로 공식 사고다발지", traffic_cell),
-                  ("통학버스 출처 교차확인", bus_cell)]
+        extra += [("통학버스 출처 교차확인", bus_cell)]
 
     w("## 1. 한눈 비교")
     w("")
@@ -2263,14 +2264,14 @@ def cmd_report(args):
         w(f"### {i}. {k['kindername']} — {k.get('establish')} · {k.get('addr')}")
         w("")
         for label, val in summary_items(k, info["sections"],
-                                        hours=info.get("hours")):
+                                        hours=info.get("hours"), age=age):
             if val:
                 w(f"- **{label}**: {val}")
         web = info.get("web")
         if web:
-            if "error" in web:
-                w(f"- ⚠ 웹 공시 조회 실패: {web['error']}")
-            else:
+            if web.get("failures"):
+                w("- 웹 공시 미확인 · " + ", ".join(web["failures"]))
+            if any(web.get(key) for key in ("age_classes", "costs", "eval", "violations")):
                 v = web.get("violations")
                 if isinstance(v, dict):
                     w("- **시정명령 이력**: "
@@ -2329,13 +2330,14 @@ def cmd_report(args):
       f"`python kinderinfo.py refresh` 후 이 브리핑을 다시 만드세요.**")
     w("- 원장·교사의 태도, 교실 분위기, 아이와의 궁합은 공시 데이터에 없습니다.")
     w("- 근속 평균은 공시 구간의 중간값 가중 추정치이고, 방학은 모초등학교 기준 근사치입니다.")
-    if getattr(args, "extended", False):
-        w("- 교통안전 분석은 OSRM 자차 경로와 도로교통공단 공식 사고다발지 폴리곤의 "
-          "교차 결과입니다. 실시간 교통은 반영하지 않으며 0건은 안전 판정이 아닙니다.")
 
     text = "\n".join(L)
     if args.out:
-        Path(args.out).write_text(text, encoding="utf-8")
+        try:
+            with Path(args.out).open("x", encoding="utf-8") as output:
+                output.write(text)
+        except FileExistsError:
+            sys.exit("[오류] 기존 보고서를 보존했습니다. 다른 파일명을 지정하세요.")
         print(f"저장했습니다: {args.out} ({len(text):,}자)")
     else:
         print(text)
@@ -2364,7 +2366,7 @@ def cmd_hours(args):
     if not 1 <= len(names) <= 6:
         sys.exit("[오류] hours 는 쉼표로 구분한 유치원 1~6곳을 받습니다.")
     school_year = requested_school_year(args)
-    kinders = [find_kinder(regions, n, fresh=args.fresh) for n in names]
+    kinders = candidates(regions, names, args.fresh)
     infos = {k["kindercode"]: gather_hours(
         k, school_year, fresh=args.fresh) for k in kinders}
 
@@ -2650,7 +2652,7 @@ def cmd_bus(args):
         print("- 동승자 교육: " + " · ".join(f"{k} {v}명" for k, v in (data.get("companion_training") or {}).items()))
         print("- 동승자 고용형태: " + " · ".join(f"{k} {v}명" for k, v in (data.get("companion_employment") or {}).items()))
     if api_row:
-        print(f"- 유치원알리미: {'운행' if api_row.get('vhcl_oprn_yn') == 'Y' else '미운행'} · "
+        print(f"- 유치원알리미: {bus_note(api_row)} · "
               f"운행 {to_int(api_row.get('opra_vhcnt')) or 0}대 · 신고 {to_int(api_row.get('dclr_vhcnt')) or 0}대")
     print("- 차량번호와 개인 이름은 개인정보 보호를 위해 표시하지 않습니다.")
 

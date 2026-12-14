@@ -147,8 +147,29 @@ def _num(text):
 
 
 def _basis(html):
-    m = re.search(r"자료기준일\s*:?\s*([^<\n]{2,30})", html)
-    return m.group(1).strip() if m else None
+    import datetime
+    from html import unescape
+    visible = re.sub(r"<!--.*?-->|<(script|style)\b[^>]*>.*?</\1>", " ", html,
+                     flags=re.I | re.S)
+    visible = unescape(re.sub(r"<[^>]*>", " ", visible))
+    pattern = (r"자료기준일\s*[:：]?\s*(?:(\d{4})년\s*([12])(?:학기|차)\s*)?"
+               r"\(?\s*(\d{4})[.년/-]\s*(\d+)[.월/-]\s*(\d+)")
+    dates = set()
+    for year, term, y, m, d in re.findall(pattern, visible):
+        try:
+            date = datetime.date(int(y), int(m), int(d))
+        except ValueError:
+            return None
+        if year and (year != y or int(term) != (1 if date.month < 9 else 2)):
+            return None
+        dates.add(date.isoformat())
+    return next(iter(dates)) if len(dates) == 1 else None
+
+
+def matches_period(data, timing):
+    date = data.get("기준")
+    return bool(timing and date and date == str(timing)[:4] +
+                ("-04-01" if str(timing).endswith("1") else "-10-01"))
 
 
 # ------------------------------------------------------------------- fetch

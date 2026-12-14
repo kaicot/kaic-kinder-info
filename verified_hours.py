@@ -102,7 +102,9 @@ def get(kindercode, requested_year=None, path=DATA_FILE):
             year, value = exact
         else:
             past = [(year, value) for year, value in parsed if year < requested]
-            year, value = max(past or parsed, key=lambda x: x[0])
+            if not past:
+                return None
+            year, value = max(past, key=lambda x: x[0])
     else:
         year, value = max(parsed, key=lambda x: x[0])
     return {"kindercode": str(kindercode), "name": item.get("name", ""),

@@ -138,15 +138,14 @@ def fetch_bulk(sido_code, timing, item="05"):
 
 
 def _find_row(data, name, addr_hint):
-    """이름(+주소 힌트)으로 행 찾기. 없으면 None, 모호하면 첫 일치."""
-    header, body = data["header"], data["body"]
+    """주소 힌트가 있으면 단일 후보도 대조한다. 모호하면 연결 보류."""
+    header = data["header"]
     i_name, i_addr = header.index("유치원명"), header.index("주소")
-    want, hint = _norm(name), _norm(addr_hint)
-    hits = [r for r in body if _norm(r[i_name]) == want]
-    if len(hits) > 1 and hint:
-        narrowed = [r for r in hits if hint in _norm(r[i_addr])]
-        hits = narrowed or hits
-    return hits[0] if hits else None
+    hint = str(addr_hint or "").split()
+    hits = [r for r in data["body"] if _norm(r[i_name]) == _norm(name)]
+    if hint:
+        hits = [r for r in hits if str(r[i_addr] or "").split()[:len(hint)] == hint]
+    return hits[0] if len(hits) == 1 else None
 
 
 # ------------------------------------------------------------------ series
@@ -165,15 +164,21 @@ def series(sido_code, name, addr, timings=None, delay=0.3):
         try:
             g = fetch_bulk(sido_code, t, "05")
             r = _find_row(g, name, hint)
-            if r:
+            if not r:
+                row["오류"] = "기본정보 기관 일치 미확인"
+            else:
                 h = g["header"]
-                pupils = [_num(r[h.index(c)]) or 0 for c in
-                          ("만3세원아수", "만4세원아수", "만5세원아수",
-                           "혼합원아수", "특수원아수")]
+                pupils = []
+                for group in ("만3세", "만4세", "만5세", "혼합", "특수"):
+                    count = _num(r[h.index(group + "원아수")])
+                    cls = group + "학급수"
+                    if count is None and cls in h and _num(r[h.index(cls)]) == 0:
+                        count = 0
+                    pupils.append(count)
                 cap = _num(r[h.index("인가총정원수")])
                 row["정원"] = cap
-                row["원아"] = sum(pupils)
-                row["충원율"] = round(100 * sum(pupils) / cap) if cap else None
+                row["원아"] = sum(pupils) if None not in pupils else None
+                row["충원율"] = round(100 * row["원아"] / cap) if cap and row["원아"] is not None else None
                 for age, col in ((3, "만3세원아수"), (4, "만4세원아수"),
                                  (5, "만5세원아수")):
                     row[f"원아{age}"] = _num(r[h.index(col)])
@@ -183,15 +188,17 @@ def series(sido_code, name, addr, timings=None, delay=0.3):
         try:
             g = fetch_bulk(sido_code, t, "07")
             r = _find_row(g, name, hint)
-            if r:
+            if not r:
+                row["근속오류"] = "근속 기관 일치 미확인"
+            else:
                 h = g["header"]
-                counts = [_num(r[h.index(c)]) or 0 for c in NEED_07[2:]]
-                total = sum(counts)
-                row["교사"] = total or None
+                counts = [_num(r[h.index(c)]) for c in NEED_07[2:]]
+                total = sum(counts) if None not in counts else None
+                row["교사"] = total
                 row["근속1년미만"] = (round(100 * counts[0] / total)
                                   if total else None)
         except BulkError:
-            pass  # 근속만 실패하면 근속 열만 빈다
+            row["근속오류"] = "근속 조회 실패"
         out.append(row)
         time.sleep(delay)
     return out

@@ -46,7 +46,7 @@ def main():
     if ver != latest:
         errors.append(f"버전 불일치: kinderinfo.__version__={ver}, CHANGELOG 최신={latest}")
 
-    subs = re.findall(r'add_parser\("(\w+)"', cli)
+    subs = re.findall(r'add_parser\("([\w-]+)"', cli)
     for s in subs:
         for doc, name in ((readme, "README.md"), (skill, "SKILL.md(원본)")):
             if s not in doc:

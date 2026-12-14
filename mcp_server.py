@@ -51,7 +51,7 @@ def _run(*argv: str) -> str:
         except SystemExit as e:  # sys.exit("...") 메시지 전달
             code = e.code
         except Exception as e:  # noqa: BLE001 — 서버는 죽지 않게
-            code = f"내부 오류: {e!r}"
+            code = f"내부 오류: {type(e).__name__}"
         finally:
             sys.argv = old_argv
     out = buf_out.getvalue().strip()
@@ -59,6 +59,8 @@ def _run(*argv: str) -> str:
     parts = [out]
     if code not in (0, None):
         parts.append(str(code))
+    if out and err:
+        parts.extend(line for line in err.splitlines() if line.startswith("⚠ 후보"))
     if not out and err:  # discover 진행 로그 등은 stderr 로 나옴
         parts.append(err[-1500:])
     result = "\n".join(p for p in parts if p).strip()
@@ -120,7 +122,7 @@ def kindergarten_profile(region: str, name: str, web: bool = False,
         web: True면 연령별 전용·혼합 학급 구성, 원비·시정명령 이력을
              유치원알리미 웹에서 함께 조회(수 초 추가). 혼합반, 원비,
              행정처분을 물으면 True로 호출할 것
-        extended: True면 급식·보건·재정·자차 경로 사고다발지·통학버스와
+        extended: True면 급식·보건·재정·통학버스와
                   병설 모초등학교 보조정보까지 조회
         fresh: True면 CLI의 --fresh로 조회 캐시를 건너뛰고 공시 자료를 다시 받음.
                web/extended와 함께 사용 가능. 공시 기준 시점은 결과에서 확인할 것

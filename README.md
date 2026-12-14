@@ -1,6 +1,6 @@
 # kaic-kinder-info
 
-현재 버전: **1.13.4** (`kinderinfo.__version__` 기준).
+현재 버전: **1.13.5** (`kinderinfo.__version__` 기준).
 
 교육부 **유치원알리미**([e-childschoolinfo.moe.go.kr](https://e-childschoolinfo.moe.go.kr)) Open API로
 전국 유치원을 **검색·비교·심층조회**하는 명령줄 도구입니다.
@@ -102,7 +102,7 @@ python kinderinfo.py profile "서울 강남구" 강남유정
 # 전용·혼합 학급 구성, 원비·시정명령 이력까지 (웹 출처에 별도 키 없음)
 python kinderinfo.py profile "서울 강남구" 강남유정 --web
 
-# 보건·재정·자차 경로 안전·통학버스까지 확장
+# 보건·재정·통학버스까지 확장
 python kinderinfo.py profile "서울 강남구" 강남유정 --extended
 python kinderinfo.py health "서울 강남구" 강남유정
 python kinderinfo.py finance "서울 강남구" 강남유정
@@ -197,7 +197,7 @@ Open API는 `만3세 전용반 0학급`과 `혼합반 3학급`까지만 주며, 
 
 원비·시정명령·유치원 평가(웹 공시)와 병설 방학 실측(NEIS 키 있을 때)이 기본 포함되며,
 `--no-web`으로 웹 조회를 끄면 빨라집니다. `--out 파일.md`로 저장할 수 있습니다.
-`--extended`를 붙이면 보건·환경, 예산·결산, 실제 자차 경로 사고다발지, 통학버스
+`--extended`를 붙이면 보건·환경, 예산·결산, 통학버스
 교차확인과 병설 모초등학교 보조정보까지 포함합니다. **질문 목록은 여전히
 `--questions`를 명시한 경우에만** 생성합니다.
 
@@ -480,3 +480,9 @@ python sync_skill.py
 ## 라이선스
 
 [MIT](LICENSE)
+
+### 1.13.5 사용 안내
+
+- 일반 조회와 `--extended`에서는 집 위치를 전송하지 않습니다. 자차 경로는 `search --road` 또는 `traffic`에만 요청합니다. OSRM 실패 기관은 거리 순위에서 제외합니다.
+- 기본정보의 최신 차수와 다른 기관을 분리합니다. 전용반 정렬에는 운영 학급만 쓰고 혼합반은 구성별로 표시합니다. 두 시점의 수치가 있어야 증감을 계산합니다.
+- 1~2월의 다음 입학은 그해 3월 기준입니다. 모집 단계는 별도 확인합니다. 보고서는 새 파일로만 저장합니다.
