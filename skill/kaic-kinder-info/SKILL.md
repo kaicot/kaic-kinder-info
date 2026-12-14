@@ -40,7 +40,7 @@ MCP가 등록되어 있으면 요청에 맞는 도구를 사용하고, 지원하
 | 한 곳 상세 / 혼합반·원비·시정명령 | `profile <지역> <이름>` / `--web` |
 | 후보 비교 / 브리핑 | `compare` / `report`; 명시된 후보와 기준을 유지 |
 | 유치원 입학 일정·준비 절차 | 공식 웹 공고 확인; [입학 준비 안내](references/admissions.md), 전용 CLI/MCP 명령 없음 |
-| 어린이집 연령별 인원 수집·진학 분석 | [출처와 접근](references/sources-and-access.md)의 어린이집 출처와 [지역 수요 분석](references/local-demand.md); 실제 도구의 명령 지원 상태 확인 |
+| 어린이집 연령별 인원 수집·진학 분석 | [출처와 접근](references/sources-and-access.md)의 어린이집 출처와 [지역 수요 분석](references/local-demand.md); 수집은 `daycare`, 기관 명부와 검산 범위를 함께 확인 |
 | 정규·방과후·돌봄 시간 | `hours`; 지정 학년도는 `--year YYYY` |
 | 추이 / 두 차수 변화 | `trend` / `diff`; 저장 후보가 없어도 인자로 조회 가능 |
 | 병설 학사일정 / 모초등학교 정보 | `schedule` / `mother-school`; 유치원 자체 확정값과 구분 |

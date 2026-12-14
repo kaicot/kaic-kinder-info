@@ -3,6 +3,12 @@
 이 프로젝트는 [유의적 버전](https://semver.org/lang/ko/)을 따릅니다.
 형식은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/)를 따릅니다.
 
+## [1.14.0] - 2026-12-15
+
+- `python kinderinfo.py daycare 26290 --json` 또는 MCP `daycare_age_classes`, Python `kaic_kinder_core.collect_daycare_region`로 시군구 한 곳을 확인합니다. 직접 조회에는 별도 030 승인 키 `CHILDCARE_API_KEY`가 필요합니다.
+- `--snapshot 폴더`는 검토한 공개 상세 자료를 읽습니다. `--roster 명부.csv`로 같은 시점의 명부를 대조합니다. [입력 열과 제한](skill/kaic-kinder-info/references/sources-and-access.md)을 확인하세요.
+- 유치원 지역 공시의 성공·실패를 명령 단위로 공유합니다. 불필요한 타 지역 새 차수 자동 조회와 네트워크 재시도를 중단했습니다.
+
 ## [1.13.5] - 2026-12-15
 
 - 일반 조회와 `--extended`에서는 집 위치를 전송하지 않습니다. 자차 경로는 `search --road` 또는 `traffic`에만 요청합니다. OSRM 실패 기관은 거리 순위에서 제외합니다.

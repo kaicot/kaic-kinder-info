@@ -55,3 +55,4 @@ $env:PYTHONUTF8 = '1'
 Bash에서는 `python "{{TOOL_DIR}}/kinderinfo.py" search --help`처럼 실행한다.
 Windows MCP 등록에는 Store 스텁이 아닌 Python과 `mcp_server.py`의 절대 경로를 사용한다.
 
+- 어린이집은 `daycare 26290 [--snapshot 폴더] [--roster 명부.csv] [--json]`을 쓴다. 명부 없이 전수로 표시하지 않는다.

@@ -23,10 +23,11 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextvars import ContextVar
 from datetime import datetime, timedelta
 from pathlib import Path
 
-__version__ = "1.13.5"
+__version__ = "1.14.0"
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 sys.stderr.reconfigure(encoding="utf-8", errors="replace")
@@ -308,6 +309,26 @@ def is_empty(v):
 
 
 # ---------------------------------------------------------------- API fetch
+_regional = ContextVar("regional", default=None)
+
+
+def regional_rows(ep, sido, sgg, **options):
+    """한 CLI 실행 안에서 실패도 공유한다. fresh는 디스크 캐시만 건너뛴다."""
+    memo = _regional.get()
+    if memo is None:
+        return fetch(ep, sido, sgg, **options)
+    key = ep, sido, sgg
+    if key not in memo:
+        try:
+            memo[key] = fetch(ep, sido, sgg, **options)
+        except ApiError as exc:
+            memo[key] = exc
+    result = memo[key]
+    if isinstance(result, ApiError):
+        raise result
+    return result
+
+
 def fetch(ep, sido, sgg, fresh=False, quiet=False):
     """엔드포인트 1개 × 시군구 1개 호출(디스크 캐시). 반환: 레코드 list."""
     if ep not in ENDPOINTS:
@@ -327,17 +348,11 @@ def fetch(ep, sido, sgg, fresh=False, quiet=False):
         {"key": load_api_key(), "sidoCode": sido, "sggCode": sgg})
     url = BASE_URL.format(ep=ep) + "?" + params
     req = urllib.request.Request(url, headers={"User-Agent": "kinder-info-cli/1.0"})
-    last_err = None
-    for attempt in range(3):
-        try:
-            with urllib.request.urlopen(req, timeout=20) as r:
-                data = json.loads(r.read().decode("utf-8"))
-            break
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as e:
-            last_err = e
-            time.sleep(1 + attempt)
-    else:
-        raise ApiError(f"API 호출 실패({ep}): {last_err}")
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            data = json.loads(r.read().decode("utf-8"))
+    except (OSError, ValueError):
+        raise ApiError(f"API 호출 실패({ep})") from None
 
     status = data.get("status")
     if status == "DENIED":
@@ -347,7 +362,7 @@ def fetch(ep, sido, sgg, fresh=False, quiet=False):
             raise ApiKeyError(msg)
         raise ApiDenied(msg)
     if status != "SUCCESS":
-        raise ApiError(f"API 응답 이상({ep}): {json.dumps(data, ensure_ascii=False)[:300]}")
+        raise ApiError(f"API 응답 이상({ep})")
     rows = data.get("kinderInfo", []) or []
     cache_file.write_text(
         json.dumps({"fetched": datetime.now().isoformat(), "rows": rows},
@@ -402,6 +417,9 @@ def check_new_disclosure():
 
 
 def notify_new_disclosure():
+    if _regional.get() is not None:
+        # 명시적으로 요청하지 않은 다른 지역을 조회하지 않는다.
+        return
     note = check_new_disclosure()
     if note:
         print(f"\n📢 {note}")
@@ -533,7 +551,7 @@ def discover(sido_text, full=False, fresh=False):
         for n in range(100, 1000, step):
             sgg = f"{sc}{n:03d}"
             try:
-                rows = fetch("basicInfo2", sc, sgg, quiet=True)
+                rows = regional_rows("basicInfo2", sc, sgg, quiet=True)
             except ApiError:
                 continue
             if not rows:
@@ -1007,7 +1025,8 @@ def region_basic(regions, fresh=False):
     """지역 목록의 basicInfo2 레코드 전부 (시군구명 부착)."""
     out = []
     for sido, sgg, name in regions:
-        for row in fetch("basicInfo2", sido, sgg, fresh=fresh):
+        for original in regional_rows("basicInfo2", sido, sgg, fresh=fresh):
+            row = dict(original)
             row["_sgg_name"] = name
             row["_sido"] = sido
             row["_sgg"] = sgg
@@ -1035,7 +1054,7 @@ def find_kinder(regions, query, fresh=False):
 
 def rows_for_kinder(ep, kinder, fresh=False):
     """해당 유치원(시군구 고정)의 특정 엔드포인트 레코드들. DENIED 는 예외 전파."""
-    rows = fetch(ep, kinder["_sido"], kinder["_sgg"], fresh=fresh)
+    rows = regional_rows(ep, kinder["_sido"], kinder["_sgg"], fresh=fresh)
     code = kinder.get("kindercode")
     name = str(kinder.get("kindername", "")).replace(" ", "")
     hits = [r for r in rows if r.get("kindercode") == code]
@@ -2670,10 +2689,31 @@ def cmd_bus_status(args):
     print(json.dumps(schoolbus.status(), ensure_ascii=False, indent=1))
 
 
+def cmd_daycare(args):
+    from kaic_kinder_core import collect_daycare_region
+    from kinder_extra.childcare import display
+    region = args.region
+    if not re.fullmatch(r"[0-9]{5}", region):
+        targets = resolve_region(region, auto_discover=False)
+        if len(targets) != 1:
+            sys.exit("[오류] 어린이집 조회는 시군구 한 곳을 지정하세요.")
+        region = targets[0][1]
+    try:
+        data = collect_daycare_region(region, args.fresh, snapshot=args.snapshot, roster=args.roster)
+    except (ValueError, OSError, KeyError) as exc:
+        from kinder_extra.childcare import ChildcareError
+        sys.exit(f"[오류] {exc}" if isinstance(exc, ChildcareError) else "[오류] 어린이집 자료 형식·경로 확인 필요")
+    if args.json:
+        print(json.dumps(data, ensure_ascii=False))
+    else:
+        display(data)
+
+
 def cmd_sources(args):
     import schoolbus, traffic_safety
     data = {
-        "settings": {"KINDER_API_KEY": bool(get_setting("KINDER_API_KEY")),
+        "settings": {"CHILDCARE_API_KEY": bool(get_setting("CHILDCARE_API_KEY")),
+                     "KINDER_API_KEY": bool(get_setting("KINDER_API_KEY")),
                      "NEIS_API_KEY": bool(get_setting("NEIS_API_KEY")),
                      "SCHOOLINFO_API_KEY": bool(get_setting("SCHOOLINFO_API_KEY")),
                      "HOME_LATLNG": bool(home_coords()),
@@ -2893,11 +2933,20 @@ def main():
     sp = sub.add_parser("bus-status", help="통학버스 자동 캐시·수동 엑셀 상태")
     sp.set_defaults(func=cmd_bus_status)
 
+    sp = sub.add_parser("daycare", help="어린이집 지역별 반 수·현원과 정원 소계 검산")
+    sp.add_argument("region", help="시군구 5자리 코드 또는 시군구명")
+    sp.add_argument("--snapshot", help="공개 상세 자료 CSV 두 파일이 있는 폴더")
+    sp.add_argument("--roster", help="같은 기준일의 별도 공식 운영 명부 CSV")
+    sp.add_argument("--fresh", action="store_true", help="당일 재호출은 허용하지 않음")
+    sp.add_argument("--json", action="store_true")
+    sp.set_defaults(func=cmd_daycare)
+
     sp = sub.add_parser("sources", help="API 키·자동 갱신·수동 자료 상태")
     sp.add_argument("--json", action="store_true", help="JSON 출력")
     sp.set_defaults(func=cmd_sources)
 
     args = p.parse_args()
+    token = _regional.set({})
     try:
         args.func(args)
     except ApiKeyError as e:
@@ -2910,6 +2959,8 @@ def main():
         sys.exit(f"[안내] 해당 공시 항목이 현재 점검 중입니다: {e}")
     except ApiError as e:
         sys.exit(f"[오류] {e}")
+    finally:
+        _regional.reset(token)
 
 
 if __name__ == "__main__":

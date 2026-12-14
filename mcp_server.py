@@ -391,5 +391,18 @@ def discover_region(sido: str, full: bool = False) -> str:
     return _run(*args)
 
 
+@mcp.tool()
+def daycare_age_classes(region: str, fresh: bool = False, snapshot: str = "", roster: str = "") -> str:
+    """시군구 보육반 현원·정원 소계와 검산 범위를 반환한다. 당일 재호출은 하지 않는다."""
+    args = ["daycare", region]
+    if snapshot:
+        args.extend(["--snapshot", snapshot])
+    if roster:
+        args.extend(["--roster", roster])
+    if fresh:
+        args.append("--fresh")
+    return _run(*args)
+
+
 if __name__ == "__main__":
     mcp.run()

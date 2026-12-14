@@ -66,3 +66,12 @@
 차량번호·운영자/교직원 이름을 답변·로그에 노출하지 않는다. 원본 JSON/XLSX를 그대로 공유하지 않는다.
 후보 브리핑을 외부 업로드하거나 공개 배포하는 행위는 로컬 저장 요청에 포함되지 않는다.
 
+### daycare 입력과 제한
+
+[공식 이용 안내](https://info.childcare.go.kr/info_html5/oais/introduction/Policy.jsp)에 따라 개발계정은 50행이 상한이다. 030 v1.7 명세 기반의 XML 처리는 인증된 실제 응답 검증 전이다. HTTPS만 허용한다. 030 요청 예산은 지역별 한국시간 하루 1회이며 실패 및 `--fresh`도 포함한다. 전체 명부 일치와 기준일·운영 상태·총계 검산을 확인한다. 정원은 시설 총정원과 반별 소계를 분리한다. 만2~3세 혼합(m3)은 전용반에서 제외한다.
+
+`--snapshot`은 UTF-8 CSV 두 개를 읽는다. 같은 조회분의 공식 상세표를 확인해 두 파일에 공통으로 institution_code, reference_date, retrieved_at, source_url을 둔다. 기준일 미제공은 빈칸이다.
+
+- childcare_institutions_current.csv에는 name, district, institution_type, facility_capacity, enrolled_total과 확인 가능한 경우 operation(정상·운영 등)을 넣는다.
+- childcare_classes_current.csv에는 class_age_label(만2세, 만3세, 영아혼합, 영유아혼합, 유아혼합 등), classes, class_max_capacity, enrolled를 넣는다. 같은 반은 중복 없이 한 행만 사용한다.
+- `--roster`는 같은 지역·기준일의 별도 공식 운영 명부로 institution_code, reference_date가 필요하다. 다른 기준일이나 휴지 등 운영 여부 미확인, 응답 잘림 의심은 전수 판정을 보류한다. 정원 소계는 값이 확인된 기관 수를 같이 제시한다.

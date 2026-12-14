@@ -42,6 +42,8 @@ class Queries(unittest.TestCase):
 
     def test_location_opt_in(self):
         self.cli("compare", "구", "A,B,C", "--fresh")
+        self.assertEqual(len(self.calls), 7)
+        self.assertEqual(len(set(self.calls)), 7)
         self.assertIn("후보 미확인", self.err.getvalue())
         self.cli("search", "구")
         self.cli("profile", "구", "A")
