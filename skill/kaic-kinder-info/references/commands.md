@@ -34,6 +34,8 @@
 
 ## 옵션과 도구 전환
 
+- `search --json`의 표준출력은 기존 배열이다. 표준오류 로그에서 `search_diagnostics` 객체가 담긴 JSON 행을 따로 읽는다. `basis`는 비교 차수, `regions`는 지역별 응답 상태·실제 차수·수신 및 제외 건수, `excluded`는 순위 제외 기관과 이유, `discovery_failures`는 최초 탐색 실패 코드다. `matched`와 `displayed`는 순위 대상 수와 제한 적용 후 표시 수다. 전체 지역 조회 실패는 오류로 종료한다.
+- `--road`에서 좌표나 경로가 없는 기관은 배열 뒤의 `_route.status=미확인`으로도 표시한다. 진단과 중복 집계하지 않는다. `--road` 없는 거리 검색은 좌표 누락 기관을 진단에서 확인한다.
 - search 전용: `--name`, `--estab 공립|사립|국립`, `--near KM`, `--road`, `--sort name|size|fill|dist`, `--limit N`, `--no-web`.
 - `--fresh`·`--json`은 이를 지원하는 조회 명령에서만 사용한다. `--out`은 report, `--year`는 hours/schedule/mother-school 등 실제 지원 명령에서만 사용한다.
 - `--no-web`은 혼합반 확인/웹 정보 누락을 동반한다. 속도 우선 요청에서만 생략하고 미확인 범위를 설명한다.

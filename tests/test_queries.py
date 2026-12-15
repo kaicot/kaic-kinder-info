@@ -10,6 +10,9 @@ import kinderinfo as k
 import kinderweb as web
 
 
+ORIGINAL_RESOLVE = k.resolve_region
+
+
 class Queries(unittest.TestCase):
     def setUp(self):
         self.rows = [dict(kindercode=x, kindername=x, clcnt3="1", ppcnt3="-",
@@ -108,3 +111,96 @@ class Queries(unittest.TestCase):
         data = {"header": ["유치원명", "주소"], "body": [["A", "시 나구 도로"]]}
         self.assertIsNone(bulk._find_row(data, "A", "시 가구"))
         self.assertEqual(k.next_admission_year(k.datetime(2027, 1, 5)), 2027)
+
+    def diagnostics(self):
+        return json.loads(self.err.getvalue().splitlines()[-1])["search_diagnostics"]
+
+    def test_distance_unknown_never_ranked(self):
+        k.distance_from_home.side_effect = lambda r: None if r["kindercode"] == "A" else 0.5
+        for opts in (("--near", "2"), ("--sort", "dist"), ("--near", "0")):
+            with self.subTest(options=opts):
+                text = self.cli("search", "구", *opts, "--limit", "1")
+                self.assertIn("좌표 미확인", text)
+                self.assertIn("A(", text)
+                rows = json.loads(self.cli("search", "구", *opts, "--limit", "1", "--json"))
+                self.assertEqual([r["kindercode"] for r in rows], [] if "0" in opts else ["B"])
+                self.assertEqual(self.diagnostics()["excluded"][0]["code"], "A")
+        self.route.assert_not_called()
+
+    def test_different_period_regions(self):
+        k.resolve_region.return_value = [("26", "26290", "가구"), ("26", "26500", "나구")]
+        self.rows[1]["pbnttmng"] = "20261"
+        k.fetch.side_effect = lambda ep, sc, sg, **kw: [self.rows[int(sg == "26500")]]
+        result = json.loads(self.cli("search", "구", "--fresh", "--json"))
+        self.assertEqual([r["kindercode"] for r in result], ["A"])
+        self.assertEqual(k.fetch.call_count, 2)
+        meta = self.diagnostics()
+        self.assertEqual(meta["basis"], "20262")
+        self.assertEqual(meta["excluded"][0]["period"], "20261")
+        self.assertEqual(meta["excluded"][0]["sgg"], "26500")
+        for row in self.rows:
+            row["pbnttmng"] = "-"
+        self.assertEqual(json.loads(self.cli("search", "구", "--json")), [])
+        self.assertEqual(len(self.diagnostics()["excluded"]), 2)
+
+    def test_discovery_preserves_table(self):
+        before = {"26": {"26100": {"name": "가구"}, "26105": {"name": "나구"}}}
+        self.mock(k, "load_sgg", return_value=before)
+        save = self.mock(k, "save_sgg")
+        self.mock(k.time, "sleep")
+        def lookup(ep, sc, sg, **kw):
+            if sg == "26105":
+                raise k.ApiError("not public")
+            return [dict(addr="부산 가구")] if sg == "26100" else []
+        k.fetch.side_effect = lookup
+        self.cli("discover", "부산", "--fresh")
+        save.assert_not_called()
+        self.assertIn("26105", self.err.getvalue())
+        self.assertNotIn("not public", self.err.getvalue())
+        self.assertEqual(len({c.args for c in k.fetch.call_args_list}), k.fetch.call_count)
+        self.assertTrue(all(c.kwargs.get("fresh") for c in k.fetch.call_args_list))
+        k.load_sgg.return_value = {}
+        self.cli("discover", "부산", "--fresh")
+        self.assertIn("부분", self.err.getvalue())
+        save.assert_not_called()
+
+    def test_region_failure_distinct_from_empty(self):
+        k.resolve_region.return_value = [("26", "26290", "가구"), ("26", "26500", "나구")]
+        k.fetch.side_effect = [[], k.ApiError("not public")]
+        self.assertEqual(json.loads(self.cli("search", "구", "--json")), [])
+        d = self.diagnostics()
+        self.assertEqual([v["status"] for v in d["regions"]], ["응답 0건", "조회 실패"])
+        self.assertNotIn("not public", self.err.getvalue())
+
+    def test_road_without_coordinates(self):
+        k.distance_from_home.return_value = None
+        rows = json.loads(self.cli("search", "구", "--road", "--json", "--sort", "dist"))
+        self.route.assert_not_called()
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all(r["_route"]["km"] is None and not r["_route"]["ranked"] for r in rows))
+        self.assertEqual(self.diagnostics()["matched"], 0)
+        self.assertIsNone(k.coords_of({"lttdcdnt": "NaN", "lngtcdnt": "1"}))
+
+    def test_all_regions_failed(self):
+        k.fetch.side_effect = k.ApiDenied("internal")
+        with self.assertRaisesRegex(SystemExit, "전체 조회 실패"):
+            self.cli("search", "구", "--json")
+        self.assertEqual(self.diagnostics()["regions"][0]["status"], "공시 점검·제공 제한")
+        self.assertNotIn("internal", self.err.getvalue())
+
+    def test_first_discovery_partial_not_saved(self):
+        self.mock(k, "load_sgg", return_value={})
+        save = self.mock(k, "save_sgg")
+        self.mock(k.time, "sleep")
+        def lookup(ep, sc, sg, **kw):
+            if sg == "26105":
+                raise k.ApiError("failed")
+            return self.rows[:1] if sg == "26100" else []
+        k.fetch.side_effect = lookup
+        k.resolve_region.side_effect = ORIGINAL_RESOLVE
+        rows = json.loads(self.cli("search", "부산", "--json", "--fresh"))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(self.diagnostics()["discovery_failures"], ["26105"])
+        save.assert_not_called()
+        self.assertEqual(len({c.args for c in k.fetch.call_args_list}), k.fetch.call_count)
+        self.assertTrue(all(c.kwargs.get("fresh") for c in k.fetch.call_args_list))

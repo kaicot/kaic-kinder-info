@@ -12,13 +12,9 @@ def count(value):
     return value
 
 
-def validate(row):
-    for key in ("code", "name", "group", "source", "location", "checked", "published"):
-        if not isinstance(row.get(key), str) or not row[key].strip():
-            raise ValueError("기관·근거·날짜 필요")
-    if date.fromisoformat(row["published"]) > date.fromisoformat(row["checked"]):
-        raise ValueError("조회일 이전 공고만 허용")
-    total, direct, assumption = (count(row.get(k)) for k in ("total", "direct", "scenario"))
+def derived_seats(row):
+    """같은 모집표의 모든 연령별 인원과 학급 수를 검산한다."""
+    total = count(row.get("total"))
     derived = None
     if row.get("per_class") is not None:
         n = count(row.get("classes"))
@@ -26,8 +22,20 @@ def validate(row):
         other = count(row.get("other_per_class"))
         if not n or other is None or (target + other) * n != total:
             raise ValueError("전체 모집 인원과 학급 구성 불일치")
-        if row.get("table") == "모집표" and row.get("stage") == "모집계획":
+        if (row.get("reviewed") is True and row.get("table") == "모집표"
+                and row.get("stage") == "모집계획"):
             derived = n * target
+    return derived
+
+
+def validate(row):
+    for key in ("code", "name", "group", "source", "location", "checked", "published"):
+        if not isinstance(row.get(key), str) or not row[key].strip():
+            raise ValueError("기관·근거·날짜 필요")
+    if date.fromisoformat(row["published"]) > date.fromisoformat(row["checked"]):
+        raise ValueError("조회일 이전 공고만 허용")
+    total, direct, assumption = (count(row.get(k)) for k in ("total", "direct", "scenario"))
+    derived = derived_seats(row)
     if any(v is not None and total is not None and v > total for v in (direct, assumption)):
         raise ValueError("연령별 인원이 전체보다 큼")
     if direct is not None and derived is not None and direct != derived:

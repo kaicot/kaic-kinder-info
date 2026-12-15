@@ -161,13 +161,13 @@ def summarize(region, rows, roster=None, source="030"):
     dates = {r["reference"] for r in rows}
     basis = next(iter(dates)) if len(dates) == 1 else ""
     expected = set()
-    matched = False
+    records = []
     if roster:
         records = [r for r in csv_rows(roster) if r["institution_code"].startswith(region)]
         expected = {r["institution_code"] for r in records}
-        matched = (bool(basis and expected) and len(expected) == len(records)
-                   and all(r["reference_date"] == basis for r in records)
-                   and expected == set(counts))
+    target = (len(expected) if basis and expected and len(expected) == len(records)
+              and all(r["reference_date"] == basis for r in records) else None)
+    matched = target is not None and expected == set(counts)
     for row in rows:
         row["check"] = "중복 코드" if counts[row["code"]] > 1 else validate(row)
     usable = [r for r in rows if r["check"] == "통과"]
@@ -177,14 +177,18 @@ def summarize(region, rows, roster=None, source="030"):
     details = {}
     for label in dict.fromkeys([*AGES.values(), *(g["label"] for r in rows for g in r["groups"])]):
         entries = [g for r in usable for g in r["groups"] if g["label"] == label]
-        capacities = [g["capacity"] for g in entries if g["capacity"] is not None]
-        observed = [g["enrolled"] for g in entries if g["enrolled"] is not None]
-        details[label] = dict(observed=len(observed), capacity_count=len(capacities),
-                              capacity=sum(capacities) if capacities else None,
-                              enrolled=sum(observed) if observed else None,
-                              classes=sum(g["classes"] for g in entries) if entries else None,
-                              status="전수" if complete and len(entries) == len(rows) else
-                              ("부분합" if entries else "미확인"))
+        detail = {"coverage": {}}
+        for field in ("classes", "capacity", "enrolled"):
+            values = [g[field] for g in entries if g[field] is not None]
+            status = ("전수" if complete and len(values) == target else
+                      "부분합" if values else "미확인")
+            detail[field] = sum(values) if values else None
+            detail["coverage"][field] = dict(count=len(values), target=target, status=status)
+        states = {m["status"] for m in detail["coverage"].values()}
+        detail["status"] = next(iter(states)) if len(states) == 1 else "부분합"
+        detail["observed"] = detail["coverage"]["enrolled"]["count"]
+        detail["capacity_count"] = detail["coverage"]["capacity"]["count"]
+        details[label] = detail
     return dict(schema="daycare-v1", region=region, source=source, reference=basis or None,
                 status="전수" if complete else ("부분합" if usable else "미확인"),
                 received=len(rows), usable=len(usable), duplicates=duplicates,
@@ -207,17 +211,24 @@ def collect(region, *, key, cache, snapshot=None, roster=None, fresh=False):
     return result
 
 
+def metric_label(row, field):
+    value = row[field] if row[field] is not None else "미확인"
+    coverage = row.get("coverage", {}).get(field)
+    if not coverage:
+        return f"{value} (항목별 범위 미확인)" if row[field] is not None else value
+    target = coverage["target"] if coverage["target"] is not None else "?"
+    return f"{value} ({coverage['count']}/{target}곳 · {coverage['status']})"
+
+
 def display(data):
-    print(f"어린이집 {data['region']} · {data['source']} · {data['status']} · "
+    print(f"어린이집 {data['region']} · {data['source']} · 기관 검산 {data['status']} · "
           f"검산 {data['usable']}/{data['received']}곳 · 기준 {data['reference'] or '미확인'}")
     print(f"요청 {data['requests']}회 · 캐시 {data['cache_hit']} · 검산 {data['checks']}")
     if data["incomplete_fields"]:
         print(f"현원 합계 일치 중 기타 반 현원 미표시 {data['incomplete_fields']}곳")
     if data["possible_truncation"]:
         print("50행 잘림 의심")
-    print("|반|관측 기관|학급|정원 소계(기관 수)|현원|범위|\n|---|---:|---:|---|---:|---|")
+    print("|반|학급|정원|현원|\n|---|---|---|---|")
     for label, row in data["groups"].items():
-        def show(key):
-            return row[key] if row[key] is not None else "미확인"
-        print(f"|{label}|{row['observed']}|{show('classes')}|{show('capacity')} "
-              f"({row['capacity_count']})|{show('enrolled')}|{row['status']}|")
+        cells = "|".join(metric_label(row, key) for key in ("classes", "capacity", "enrolled"))
+        print(f"|{label}|{cells}|")

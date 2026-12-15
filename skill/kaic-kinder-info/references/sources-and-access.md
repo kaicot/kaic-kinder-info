@@ -75,3 +75,9 @@
 - childcare_institutions_current.csv에는 name, district, institution_type, facility_capacity, enrolled_total과 확인 가능한 경우 operation(정상·운영 등)을 넣는다.
 - childcare_classes_current.csv에는 class_age_label(만2세, 만3세, 영아혼합, 영유아혼합, 유아혼합 등), classes, class_max_capacity, enrolled를 넣는다. 같은 반은 중복 없이 한 행만 사용한다.
 - `--roster`는 같은 지역·기준일의 별도 공식 운영 명부로 institution_code, reference_date가 필요하다. 다른 기준일이나 휴지 등 운영 여부 미확인, 응답 잘림 의심은 전수 판정을 보류한다. 정원 소계는 값이 확인된 기관 수를 같이 제시한다.
+
+`daycare`의 상위 `status`는 기관 명부·검산 범위다. 반별 `coverage`에서 `classes`, `capacity`, `enrolled`의 `count`(관측 기관), `target`(같은 기준일의 명부 규모), `status`를 각각 읽는다. 대상 수가 불명확하면 `target`은 null이다. 현원을 모두 확인해도 정원이 비어 있으면 정원은 미확인 또는 부분합이다.
+
+### 지역별 조회 실패
+
+시군구 탐색에 실패가 섞이면 지역 명부 저장을 보류하고 실패 코드를 확인한다. 이전 성공본이 없으면 이번에 성공한 지역만 임시로 사용한다. `--fresh`도 같은 명령의 지역·공시 항목당 한 번이라는 상한을 지킨다. 차수 차이를 해소하기 위해 다른 지역을 자동 조회하지 않는다.

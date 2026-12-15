@@ -6,6 +6,9 @@ from datetime import date
 from pathlib import Path
 from statistics import mean
 
+from . import recruitment
+from .childcare import metric_label
+
 
 def amount(n):
     if type(n) not in (int, float) or not math.isfinite(n) or n < 0:
@@ -17,8 +20,15 @@ def ratio(a, b):
     return a / b if b else None
 
 
+def calendar_day(value):
+    # Python 3.9에서도 YYYYMMDD와 YYYY-MM-DD를 동일하게 처리한다.
+    if isinstance(value, str) and len(value) == 8 and value.isdigit():
+        value = f"{value[:4]}-{value[4:6]}-{value[6:]}"
+    return date.fromisoformat(value)
+
+
 def check_date(value, cutoff):
-    if date.fromisoformat(value) > date.fromisoformat(cutoff):
+    if calendar_day(value) > calendar_day(cutoff):
         raise ValueError("분석 시점 이후 자료")
 
 
@@ -29,18 +39,18 @@ def forecast_tests(history):
         raise ValueError("중복 연도")
     results = []
     for y, target in sorted(by_year.items()):
-        cutoff = target["cutoff"]
+        cutoff = calendar_day(target["cutoff"])
         if not isinstance(y, int):
             raise ValueError("학년도 확인")
-        if date.fromisoformat(cutoff).year >= y:
+        if cutoff.year >= y:
             raise ValueError("전년도 기준 전망만 허용")
-        check_date(target["base_known"], cutoff)
+        check_date(target["base_known"], target["cutoff"])
         base = amount(target["base"])
         actual = amount(target["actual"])
-        if date.fromisoformat(target["known"]) <= date.fromisoformat(cutoff):
+        if calendar_day(target["known"]) <= cutoff:
             raise ValueError("결과가 이미 알려진 연도")
         def available(h):
-            return h and h["known"] <= cutoff and h["base_known"] <= cutoff
+            return h and calendar_day(h["known"]) <= cutoff and calendar_day(h["base_known"]) <= cutoff
         prev = by_year.get(y - 1)
         if not available(prev):
             continue
@@ -122,7 +132,7 @@ def access(points, children, seats, limit):
 
 def incoming(event):
     if "net_children" in event:
-        if "children_per_unit" in event:
+        if "children_per_unit" in event or event.get("already_included") not in (None, 0):
             raise ValueError("유입 인원과 가구당 계수 중복")
         return amount(event["net_children"])
     households = amount(event["households"])
@@ -191,13 +201,54 @@ def fill_groups(rows, cutoff):
             for (t, kind), values in sorted(groups.items())]
 
 
+class MoveError(ValueError):
+    """입주 자료 행 번호와 미리 정한 사유만 CLI에 공개한다."""
+
+
+def validate_move(event, index, basis, year):
+    try:
+        month = date.fromisoformat(event["move_month"] + "-01")
+        if month.isoformat()[:7] != event["move_month"]:
+            raise ValueError
+    except (KeyError, ValueError, TypeError):
+        raise MoveError(f"입주 {index}행의 입주월 필요 (YYYY-MM)") from None
+    if month >= date(year + 1, 3, 1):
+        raise MoveError(f"입주 {index}행이 대상 학년도를 벗어남")
+    phase = event.get("phase")
+    if phase not in ("입학전", "입학후", "반영됨"):
+        raise MoveError(f"입주 {index}행의 반영 단계 필요")
+    if phase != "반영됨" and (month < date(year, 3, 1)) != (phase == "입학전"):
+        raise MoveError(f"입주 {index}행의 입주월과 입학 단계 불일치")
+    # 입주 예정월은 전입일을 보장하지 않는다. 같은 달의 부분 전입도 확인한다.
+    if (month <= basis) != (phase == "반영됨"):
+        note = event.get("basis_note")
+        if not isinstance(note, str) or not note.strip():
+            raise MoveError(f"입주 {index}행의 인구 기준일과 반영 단계 상충. basis_note에 전입 근거 필요")
+
+
+def scenario_set(points, populations, seats, scope):
+    gaps = sum(p["minutes"].get(s) is None for p in points.values() for s, n in seats.items() if n)
+    capacity = sum(seats.values()) if seats else None
+    scenarios = []
+    for share, children in populations:
+        total = sum(children.values())
+        if gaps or capacity is None:
+            by_time = {m: {p["area"]: None for p in points.values()} for m in (5, 10, 15)}
+        else:
+            by_time = {m: access(points, children, seats, m) for m in (5, 10, 15)}
+        scenarios.append(dict(scope=scope, institutions=len(seats), preapply=share,
+                              children=total, seats=capacity, access=by_time,
+                              seats_per_child=ratio(capacity, total) if capacity is not None else None))
+    return gaps, scenarios
+
+
 def analyze(data):
     cutoff = data["cutoff"]
-    date.fromisoformat(cutoff)
+    calendar_day(cutoff)
     year = data["year"]
     if data["boundary"] not in ("행정동", "법정동", "시군구"):
         raise ValueError("인구 경계 확인")
-    basis = date.fromisoformat(data["population_basis"])
+    basis = calendar_day(data["population_basis"])
     check_date(data["population_basis"], cutoff)
     if data["birth_year"] != year - 4:
         raise ValueError("만3세 입학 출생연도 확인")
@@ -212,51 +263,45 @@ def analyze(data):
     points, events = data["points"], data.get("moves", [])
     if not points or not data.get("time_source"):
         raise ValueError("거주지와 자동차 시간 출처 필요")
-    for event in events:
-        if event.get("move_month"):
-            month = date.fromisoformat(event["move_month"] + "-01")
-            if event["phase"] != "반영됨" and (
-                    month.year < year or (month.year == year and month.month < 3)
-            ) != (event["phase"] == "입학전"):
-                raise ValueError("입주 시점과 단계 불일치")
+    for index, event in enumerate(events, 1):
+        validate_move(event, index, basis, year)
     if data["stage"] not in ("모집계획", "일반공고", "추가잔여"):
         raise ValueError("공급 단계 오류")
-    seats, seen = defaultdict(int), set()
-    missing = guesses = 0
+    confirmed, combined = defaultdict(int), defaultdict(int)
+    amounts = {"직접 기재": [], "원문 계산": [], "가정": []}
+    seen = set()
+    missing = 0
     for r in data["supply"]:
         check_date(r["known"], cutoff)
         key = r["code"], r["group"]
-        if (key in seen or r["stage"] != data["stage"] or r["year"] != year
+        if (key in seen or not all(key) or r["stage"] != data["stage"] or r["year"] != year
                 or r["age"] != 3 or not r["source"]):
             raise ValueError("중복·모집 범위·근거 확인")
         seen.add(key)
-        if r["status"] == "미확인":
+        status = r["status"]
+        derived = recruitment.derived_seats(r) if status == "원문 계산" else None
+        if (status == "미확인" or (status == "원문 계산" and derived is None)
+                or (status == "직접 기재" and r.get("reviewed") is False)):
             missing += 1
             continue
-        if r["status"] == "가정" and r.get("assumption"):
-            guesses += 1
-        elif r["status"] not in ("직접 기재", "원문 계산"):
+        if status not in amounts or (status == "가정" and not r.get("assumption")):
             raise ValueError("근거 상태 필요")
         value = amount(r["seats"])
+        if derived is not None and value != derived:
+            raise ValueError("원문 구성과 계산값 불일치")
         if r.get("total") is not None and value > amount(r["total"]):
             raise ValueError("전체 초과")
-        seats[r["code"]] += value
-    if not seats:
-        raise ValueError("확인 가능한 공급 없음")
-    gaps = sum(p["minutes"].get(s) is None for p in points.values() for s in seats)
-    scenarios = []
+        amounts[status].append(value)
+        combined[r["code"]] += value
+        if status != "가정":
+            confirmed[r["code"]] += value
+    totals = {key: sum(amounts[label]) if amounts[label] else None
+              for key, label in (("direct", "직접 기재"), ("derived", "원문 계산"), ("assumed", "가정"))}
     for h in data.get("history", []):
         check_date(h["known"], cutoff)
-    for share in (0, 0.5, 1):
-        children = moves(points, events, share, cutoff)
-        total = sum(children.values())
-        if gaps:
-            access_by_time = {m: {p["area"]: None for p in points.values()} for m in (5, 10, 15)}
-        else:
-            access_by_time = {m: access(points, children, seats, m) for m in (5, 10, 15)}
-        scenarios.append(dict(preapply=share, children=total, seats=sum(seats.values()),
-                              seats_per_child=ratio(sum(seats.values()), total),
-                              access=access_by_time))
+    populations = [(share, moves(points, events, share, cutoff)) for share in (0, 0.5, 1)]
+    confirmed_gaps, observed = scenario_set(points, populations, confirmed, "확인분")
+    gaps, scenarios = scenario_set(points, populations, combined, "가정 포함")
     for item in data.get("transitions", []):
         check_date(item["known"], cutoff)
         check_date(item["kinder_basis"], item["known"])
@@ -271,13 +316,22 @@ def analyze(data):
             raise ValueError("어린이집 관측 범위 확인")
         if group.get("basis"):
             check_date(group["basis"], group["retrieved"])
-        care[age] = dict(enrolled=amount(group["enrolled"]),
-                         capacity=amount(group["capacity"]) if group.get("capacity") is not None else None,
-                         status=group["status"], basis=group.get("basis"), retrieved=group["retrieved"],
-                         source=group["source"])
+        metrics = {name: amount(group[name]) if group.get(name) is not None else None
+                   for name in ("classes", "enrolled", "capacity")}
+        coverage = group.get("coverage", {})
+        for key, item in coverage.items():
+            n, target, state = item["count"], item["target"], item["status"]
+            if (type(n) is not int or n < 0 or (target is not None and (type(target) is not int or target < 1))
+                    or (metrics[key] is None) != (n == 0)
+                    or state not in ("미확인", "부분합", "전수") or (state == "미확인") != (n == 0)
+                    or (state == "전수" and (not group.get("basis") or n != target))):
+                raise ValueError("항목별 관측 범위 확인")
+        care[age] = dict(**metrics, coverage=coverage, status=group["status"],
+                         basis=group.get("basis"), retrieved=group["retrieved"], source=group["source"])
     return dict(year=year, stage=data["stage"], daycare_observations=care, cutoff=cutoff, source=data["time_source"],
                 population_basis=data["population_basis"], population_kind=data["population_kind"],
-                assumption=data.get("assumption"), missing_groups=missing, assumed_groups=guesses,
+                assumption=data.get("assumption"), missing_groups=missing, assumed_groups=len(amounts["가정"]),
+                supply_totals=totals, confirmed_scenarios=observed, confirmed_missing_times=confirmed_gaps,
                 missing_times=gaps, scenarios=scenarios,
                 transition=transition(data.get("transitions", [])),
                 tests=tests, assessment=assessment(tests),
@@ -288,19 +342,29 @@ def display(report):
     scope = "전원 희망" if report["stage"] == "모집계획" else "해당 단계 잔여 수요"
     print(f"{report['year']}학년도 만3세 {report['stage']} · {scope} 조건부 시나리오")
     print(f"인구 {report['population_basis']} {report['population_kind']} · {report['assumption'] or ''}")
-    print(f"교통 {report['source']} · 공급 미확인 {report['missing_groups']}행 · "
-          f"가정 {report['assumed_groups']}행 · 경로 누락 {report['missing_times']}쌍")
-    print("확인·가정 범위 내 아동당 자리 지표. 경로 누락 시 해석 보류. 합격률로 해석할 수 없습니다.")
-    for row in report["scenarios"]:
-        print(f"\n사전지원 {row['preapply']:.0%} · 권역 {row['children']:.1f}명 · {row['seats']}자리")
-        print("|지역|전체|5분|10분|15분|\n|---|---:|---:|---:|---:|")
-        for area in row["access"][5]:
-            values = [row["seats_per_child"]] + [row["access"][m][area] for m in (5, 10, 15)]
-            print("|" + area + "|" + "|".join("—" if x is None else f"{x:.3f}" for x in values) + "|")
+    print(f"교통 {report['source']} · 확인 소계에서 제외한 공급 "
+          f"{report['missing_groups'] + report['assumed_groups']}행 "
+          f"(미확인 {report['missing_groups']}행 · 가정 {report['assumed_groups']}행)")
+    totals = report["supply_totals"]
+    print(" · ".join(f"{label} {totals[k]}명" if totals[k] is not None else f"{label} —"
+                     for k, label in (("direct", "직접 기재"), ("derived", "원문 계산"), ("assumed", "가정 추가"))))
+    print("아동당 자리 지표. 경로가 빠진 범위의 접근성은 보류합니다. 합격률로 해석할 수 없습니다.")
+    sections = [(report["confirmed_scenarios"], report["confirmed_missing_times"])]
+    if report["assumed_groups"]:
+        sections.append((report["scenarios"], report["missing_times"]))
+    for rows, gaps in sections:
+        print(f"\n{rows[0]['scope']} · {rows[0]['institutions']}곳 · 경로 누락 {gaps}쌍")
+        for row in rows:
+            count = f"{row['seats']}자리" if row["seats"] is not None else "모집인원 미확인"
+            print(f"\n사전지원 {row['preapply']:.0%} · 권역 {row['children']:.1f}명 · {count}")
+            print("|지역|전체|5분|10분|15분|\n|---|---:|---:|---:|---:|")
+            for area in row["access"][5]:
+                values = [row["seats_per_child"]] + [row["access"][m][area] for m in (5, 10, 15)]
+                print("|" + area + "|" + "|".join("—" if x is None else f"{x:.3f}" for x in values) + "|")
     for age, group in report["daycare_observations"].items():
-        cap = group["capacity"] if group["capacity"] is not None else "미확인"
-        print(f"어린이집 만{age}세 전용반 · 현원 {group['enrolled']} / 정원 {cap}명 "
-              f"({group['status']}, 기준일 {group['basis'] or '미확인'})")
+        print(f"어린이집 만{age}세 전용반 · 기관 집계 {group['status']} · 기준일 {group['basis'] or '미확인'} · " +
+              " · ".join(f"{label} {metric_label(group, key)}"
+                         for key, label in (("classes", "학급"), ("enrolled", "현원"), ("capacity", "정원"))))
     for r in report["transition"]:
         print(f"시설 소재지 기준 {r['district']} {r['year']}년 진학 집계비 "
               + ("미확인" if r["progression"] is None else f"{r['progression']:.3f}"))

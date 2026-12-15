@@ -1,6 +1,6 @@
 # kaic-kinder-info
 
-현재 버전: **1.16.0** (`kinderinfo.__version__` 기준).
+현재 버전: **1.16.1** (`kinderinfo.__version__` 기준).
 
 교육부 **유치원알리미**([e-childschoolinfo.moe.go.kr](https://e-childschoolinfo.moe.go.kr)) Open API로
 전국 유치원을 **검색·비교·심층조회**하는 명령줄 도구입니다.
@@ -502,3 +502,10 @@ python sync_skill.py
 - `python kinderinfo.py demand tests/examples/demand.json`으로 가상 자료를 시험합니다. MCP 도구는 `kindergarten_demand`입니다. 표준 라이브러리로 동별 5·10·15분 접근성, 입주 가정, 연도별 자료가 있을 때의 과거 오차를 계산합니다.
 - [분석 입력과 해석](skill/kaic-kinder-info/references/local-demand.md)에 따라 검토한 집계 자료가 필요합니다. 아동 개인 자료와 주소를 입력하지 마세요. 실제 네이버 길찾기를 호출하지 않습니다. 자차 순위는 사용자가 별도로 확보한 네이버 자동차 결과가 있을 때만 처리합니다.
 - 과거 공시의 ‘3세모집정원수’ 등 이전 열 이름을 지원하며 원래 열 이름을 남깁니다. 공시 정원은 해당 학년도 지원 가능 인원과 구분합니다.
+
+### 1.16.1에서 결과 읽기
+
+- 생활권 분석은 확인분부터 보여 줍니다. `demand --json`의 `confirmed_scenarios`는 확인분, 기존 `scenarios`는 가정 포함분입니다. 확인한 일부 기관만으로 지역 전체 부족분을 계산할 수 없습니다.
+- 기존 입력은 `moves`의 `move_month`(YYYY-MM)를 확인하세요. 입주월과 기반영 여부가 어긋나면 `basis_note`에 전입 시차의 근거를 적습니다. 원문 계산은 [모집표 검산 조건](skill/kaic-kinder-info/references/local-demand.md)을 따릅니다.
+- `search --json`은 표준출력의 배열을 유지합니다. 표준오류에서 `search_diagnostics`가 든 JSON 한 줄을 읽으면 제외된 원, 차수, 좌표 누락과 조회 실패를 구분할 수 있습니다. 일부 탐색이 실패하면 명부 저장을 보류합니다.
+- `daycare`는 기관 검산과 반 수·정원·현원의 관측 범위를 구분합니다. `?`는 같은 기준일의 대상 기관 수를 확인하지 못했다는 뜻입니다.

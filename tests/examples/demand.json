@@ -32,6 +32,7 @@
       "known": "2026-11-01",
       "from": "외부",
       "to": "B",
+      "move_month": "2027-04",
       "net_children": 20,
       "phase": "입학후"
     },
@@ -40,6 +41,7 @@
       "known": "2026-11-01",
       "from": "A",
       "to": "B",
+      "move_month": "2027-02",
       "net_children": 10,
       "phase": "입학전"
     }

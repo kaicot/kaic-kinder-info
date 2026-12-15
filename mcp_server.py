@@ -60,7 +60,7 @@ def _run(*argv: str) -> str:
     if code not in (0, None):
         parts.append(str(code))
     if out and err:
-        parts.extend(line for line in err.splitlines() if line.startswith("⚠ 후보"))
+        parts.extend(line for line in err.splitlines() if line.startswith(("⚠ 후보", "⚠ 지역")))
     if not out and err:  # discover 진행 로그 등은 stderr 로 나옴
         parts.append(err[-1500:])
     result = "\n".join(p for p in parts if p).strip()
@@ -82,7 +82,7 @@ def search_kindergartens(region: str, age: int = 0, target: bool = False,
         name: 유치원명 부분일치 필터
         near_km: 집에서 N km 이내만. 0이면 전체. road=True면 도로 거리 기준
         road: True면 **자차 도로 거리·시간**을 조회해 함께 표시(키 불필요, 수 초 추가).
-              "차로 몇 분?", "실제로 얼마나 걸려?" 류 질문이면 True로 호출할 것
+              OSRM을 사용하므로 네이버 지정 시 대체하지 않음. 좌표·경로 미확인은 순위 밖에 표시
         sort: 'name'(이름순) | 'size'(해당 연령 정원 많은순) | 'fill'(충원율순)
               | 'dist'(가까운 순 — road=True면 도로 거리 기준)
         no_web: True면 혼합반의 세부 연령 구성을 확인하지 않고 '미확인' 후보로 포함.
@@ -425,7 +425,7 @@ def kindergarten_recruitment(file: str, year: int = 0, age: int = 0, stage: str 
 
 @mcp.tool()
 def kindergarten_demand(file: str) -> str:
-    """검토한 지역 집계 파일의 5·10·15분 접근성과 입주 가정 비교. 경로 요청은 하지 않는다."""
+    """지역 집계 파일의 확인 공급과 가정 포함 공급을 나눠 5·10·15분 접근성을 비교한다. 경로 요청 없음."""
     return _run("demand", file)
 
 

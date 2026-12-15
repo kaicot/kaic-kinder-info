@@ -66,9 +66,15 @@
 `python kinderinfo.py demand tests/examples/demand.json --json`으로 가상 예시를 확인한다. 개인 경로·좌표를 파일에 넣지 않는다. 실제 자료에 예시 수치를 섞지 않는다.
 
 1. year는 입학 학년도, birth_year는 4년 전이다. cutoff는 자료 마감일이다. 행정동, 법정동, 시군구 중 한 가지 boundary를 사용한다. population_kind는 출생연도, 연말연령(12월 31일과 age 필요), 월별추정(assumption에 추정 방식·오차 필요) 중 하나다. points는 거주 아동수 children과 동명 area, 같은 교통 자료원으로 계산한 기관별 자동차 시간 minutes를 담는다. 경로 누락은 null이며 접근성 비교를 보류한다.
-2. supply는 기관 code와 모집단위 group별 한 행이다. 원문 검토 후 해당 학년도·연령·모집 단계의 seats, 근거 source와 확인일 known을 입력한다. status는 직접 기재, 원문 계산, 미확인, 가정 중 하나다. 가정은 assumption을 남긴다. 미확인 행과 가정 수를 보고한다. 일반공고·추가잔여 단계에는 그때 남은 지원 대상만 따로 확인해 remaining_demand_confirmed를 설정한다. 3월 전원 희망과 혼용하지 않는다.
-3. moves는 중복 없는 id, 자료 확인일 known, 입주 월 move_month, 출발 from과 도착 to, phase(반영됨·입학전·입학후), 순인원 net_children을 쓴다. 외부 유입은 from을 외부로 적는다. 내부 이동은 출발지에서 차감한다. 외부 순인원을 별도 추정할 때에는 households × children_per_unit × occupancy × external_share에서 already_included를 뺀다. 이때 net_children은 빼고 계수 근거와 분모를 assumption에 적는다. 입학 후 입주 가구의 사전지원 비율은 0·50·100%를 비교한다. 학기 중 잔여는 별도 시점으로 다시 입력한다.
+2. supply는 기관 code와 모집단위 group별 한 행이다. 원문 검토 후 해당 학년도·연령·모집 단계의 seats, 근거 source와 확인일 known을 입력한다. status는 직접 기재, 원문 계산, 미확인, 가정 중 하나다. 가정은 assumption을 남긴다. 미확인 행과 가정 수를 보고한다. 원문 계산에는 `reviewed=true`, `table=모집표`, `classes`, `per_class`, `other_per_class`, `total`이 필요하다. 모집계획에서만 (해당 연령 + 다른 연령) × 학급 수와 총원을 대조하고 해당 연령 × 학급 수가 `seats`와 일치하는지 확인한다. 편성표만 있으면 미확인으로 둔다. 일반공고·추가잔여 단계에는 그때 남은 지원 대상만 따로 확인해 remaining_demand_confirmed를 설정한다. 3월 전원 희망과 혼용하지 않는다.
+3. moves는 중복 없는 id, 자료 확인일 known, 입주 월 move_month(필수 YYYY-MM), 출발 from과 도착 to, phase(반영됨·입학전·입학후), 순인원 net_children을 쓴다. 외부 유입은 from을 외부로 적는다. 내부 이동은 출발지에서 차감한다. 외부 순인원을 별도 추정할 때에는 households × children_per_unit × occupancy × external_share에서 already_included를 뺀다. 이때 net_children은 빼고 계수 근거와 분모를 assumption에 적는다. 입학 후 입주 가구의 사전지원 비율은 0·50·100%를 비교한다. 학기 중 잔여는 별도 시점으로 다시 입력한다. 입학 연도 3월부터 다음 해 2월까지가 해당 학년도다. 입주월이 인구 기준월과 같거나 더 이르면 반영 여부를 대조한다. 실제 전입 시차로 월과 반영 단계가 상충하면 `basis_note`에 확인 근거나 예외 가정을 적고 아직 반영되지 않은 순인원만 쓴다. `net_children`에 `already_included`를 중복 적용하지 않는다.
 4. 각 기관의 자리를 통학시간으로 가중한 권역 아동 수로 나눈 뒤 같은 가중치로 거주지별 합계를 구한다. 5·10·15분 각각의 시간을 3등분해 가중치 1, 0.68, 0.22를 적용하고 시간 밖은 0이다. 동별 값은 아동 수 가중평균이다. 인접 구를 제외한 분석은 경계 지역의 한계를 알린다.
-5. daycare_observations는 전용반 정원과 현원의 관측 범위를 보존한다. transitions는 전년 만2세 현원과 그다음 4월 유치원 만3세 재원을 같은 지역·출생집단으로 연결한다. 같은 날짜의 어린이집 만3세 자료가 있을 때만 두 시설 현원의 구성비를 구한다. 시설 소재지 기준이며 주민등록 아동 수에 더하지 않는다. fills는 설립 유형별 같은 차수의 전용반 정원·현원 자료다.
-6. history에는 연도별로 같은 지표의 분모 base, 결과 actual, 각각의 확인일 base_known과 known, 전망 마감일 cutoff를 적는다. 전년 유지와 직전 1·3·5개년 관측비 평균을 과거 자료만으로 비교한다. 실제 시점별 자료가 없으면 사후 재구성임을 밝힌다. range는 사용 가능한 모형의 최솟값과 최댓값이며 통계적 신뢰구간으로 쓰지 않는다.
+5. daycare_observations는 전용반의 학급·정원·현원과 `daycare`의 반별 `coverage`를 함께 전달한다. 항목별 범위가 없으면 기관 전체의 검산 상태를 각 수치에 적용하지 않는다. transitions는 전년 만2세 현원과 그다음 4월 유치원 만3세 재원을 같은 지역·출생집단으로 연결한다. 같은 날짜의 어린이집 만3세 자료가 있을 때만 두 시설 현원의 구성비를 구한다. 시설 소재지 기준이며 주민등록 아동 수에 더하지 않는다. fills는 설립 유형별 같은 차수의 전용반 정원·현원 자료다.
+6. history에는 연도별로 같은 지표의 분모 base, 결과 actual, 각각의 확인일 base_known과 known, 전망 마감일 cutoff를 적는다. 날짜는 YYYY-MM-DD를 권장한다. YYYYMMDD도 같은 날짜로 비교한다. 마감일까지 분모와 결과를 모두 알 수 있던 과거 연도만 학습에 쓰고 전년 유지와 직전 1·3·5개년 관측비 평균을 비교한다. 실제 시점별 자료가 없으면 사후 재구성임을 밝힌다. range는 사용 가능한 모형의 최솟값과 최댓값이며 통계적 신뢰구간으로 쓰지 않는다.
 7. `--naver-stdin`에 동일 출발지·동일 옵션의 네이버 자동차 결과 JSON 배열을 메모리로만 전달할 수 있다. 항목은 code, provider=NAVER, mode=car, status=확인, km와 공통 비식별 origin_id다. 다른 제공자·미확인 결과를 순위에서 제외한다. 지도 데이터를 별도 DB나 사용자 로그로 남기지 않는다.
+
+### 확인분과 가정 포함분 비교
+
+- `supply_totals`에서 직접 기재(direct)와 원문 계산(derived)을 구분한다. `confirmed_scenarios`는 이 두 항목만, 기존 `scenarios`는 여기에 가정(assumed)을 더한 경우다. 두 결과는 중복되므로 합산하지 않는다. 가정한 기관의 좌석을 바꿔도 확인분은 유지된다.
+- 같은 사전지원 비율에서 아동 수와 통학시간 가중치를 맞추고 기관 수, 모집 소계, 아동당 자리와 5·10·15분 접근성을 비교한다. 확인 공급이 없으면 미확인으로, 명시적 0명은 0으로 표시한다. 필요한 경로가 빠진 경우 해당 범위의 접근성만 보류한다. 확인분의 경로 누락은 `confirmed_missing_times`, 가정 포함분은 `missing_times`에 기록된다.
+- 확인 자료가 적을수록 두 결과의 차이가 커질 수 있다. 확인 소계를 지역 전체 공급이나 현재 지원 가능한 잔여로 확대 해석하지 않는다.

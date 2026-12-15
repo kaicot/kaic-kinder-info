@@ -27,7 +27,7 @@ from contextvars import ContextVar
 from datetime import datetime, timedelta
 from pathlib import Path
 
-__version__ = "1.16.0"
+__version__ = "1.16.1"
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 sys.stderr.reconfigure(encoding="utf-8", errors="replace")
@@ -527,7 +527,7 @@ def resolve_sido(text):
     return None
 
 
-def discover(sido_text, full=False, fresh=False):
+def discover(sido_text, full=False, fresh=False, *, failed_codes=None):
     """해당 시도의 유효 시군구 코드를 스캔해 sgg_codes.json 에 저장."""
     r = resolve_sido(sido_text)
     if not r:
@@ -545,14 +545,18 @@ def discover(sido_text, full=False, fresh=False):
     codes_to_try = [sido_code] + ([SIDO_LEGACY[sido_code]]
                                   if sido_code in SIDO_LEGACY else [])
     found = {}
+    failures = []
     for sc in codes_to_try:
         print(f"[탐색] {sido_name}: sidoCode={sc}, sggCode {sc}100~{sc}999 "
               f"(step {step}) 스캔 중...", file=sys.stderr)
         for n in range(100, 1000, step):
             sgg = f"{sc}{n:03d}"
             try:
-                rows = regional_rows("basicInfo2", sc, sgg, quiet=True)
+                rows = regional_rows("basicInfo2", sc, sgg, quiet=True, fresh=fresh)
+            except ApiKeyError:
+                raise
             except ApiError:
+                failures.append(sgg)
                 continue
             if not rows:
                 continue
@@ -562,6 +566,15 @@ def discover(sido_text, full=False, fresh=False):
             time.sleep(0.05)
         if found:
             break  # 신코드에서 찾았으면 구코드 스캔 불필요
+    if failures:
+        if failed_codes is not None:
+            failed_codes.extend(failures)
+        prior = table.get(sido_code, {})
+        print(f"⚠ 지역 부분 조회 · 실패 {len(failures)}곳 ({', '.join(failures)}) · "
+              + ("이전 명부 유지" if prior else "명부 저장 보류"), file=sys.stderr)
+        if prior or found:
+            return prior or found
+        sys.exit(f"[오류] {sido_name} 시군구 탐색 실패")
     if not found:
         hint = "" if full else " 경기 등 '일반시+구' 지역은 --full 로 재시도하세요."
         sys.exit(f"[오류] {sido_name}에서 시군구를 찾지 못했습니다.{hint}")
@@ -572,7 +585,7 @@ def discover(sido_text, full=False, fresh=False):
     return found
 
 
-def resolve_region(text, auto_discover=True):
+def resolve_region(text, auto_discover=True, *, fresh=False, failed_codes=None):
     """지역 문자열 → [(sido_code, sgg_code, sgg_name), ...]
 
     허용: '11680' | '서울' | '서울 강남구' | '서울강남구' | '강남구'(유일할 때)
@@ -597,9 +610,9 @@ def resolve_region(text, auto_discover=True):
         if sido_code not in table and auto_discover:
             print(f"[정보] {sido_name} 시군구 코드 최초 탐색을 시작합니다 "
                   f"(1회, 이후 캐시 사용)...", file=sys.stderr)
-            discover(sido_part)
-            table = load_sgg()
-        sggs = table.get(sido_code, {})
+            sggs = discover(sido_part, fresh=fresh, failed_codes=failed_codes)
+        else:
+            sggs = table.get(sido_code, {})
         if not sggs:
             sys.exit(f"[오류] {sido_name} 시군구 정보가 없습니다. "
                      f"discover {sido_part} 를 먼저 실행하세요.")
@@ -732,7 +745,7 @@ def coords_of(b):
         lat, lng = float(b.get("lttdcdnt")), float(b.get("lngtcdnt"))
     except (TypeError, ValueError):
         return None
-    return (lat, lng) if lat and lng else None
+    return (lat, lng) if lat and lng and -90 <= lat <= 90 and -180 <= lng <= 180 else None
 
 
 def home_coords():
@@ -1106,8 +1119,24 @@ def resolve_search_age(args):
 
 def cmd_search(args):
     age, target_note = resolve_search_age(args)
-    regions = resolve_region(args.region)
-    rows = region_basic(regions, fresh=args.fresh)
+    discovery_failures = []
+    regions = resolve_region(args.region, fresh=args.fresh, failed_codes=discovery_failures)
+    rows, coverage = [], []
+    for region in regions:
+        _, sgg, name = region
+        try:
+            batch = region_basic([region], fresh=args.fresh)
+        except ApiKeyError:
+            raise
+        except ApiDenied:
+            batch, status = [], "공시 점검·제공 제한"
+        except ApiError:
+            batch, status = [], "조회 실패"
+        else:
+            status = "응답 확인" if batch else "응답 0건"
+        coverage.append(dict(sgg=sgg, name=name, status=status, received=len(batch),
+                             periods=sorted({disclosure(r) or "미확인" for r in batch})))
+        rows.extend(batch)
     basis = max(map(disclosure, rows), default="")
     if args.name:
         q = args.name.replace(" ", "")
@@ -1152,7 +1181,7 @@ def cmd_search(args):
         rows = kept
 
     home = home_coords() if args.near is not None or args.road or args.sort == "dist" else None
-    failed = []
+    failed, no_coordinates = [], []
     road = {}   # kindercode -> (km, 분, 우회율)
     if args.near is not None or args.road or args.sort == "dist":
         if not home:
@@ -1163,18 +1192,21 @@ def cmd_search(args):
         if limit < 0:
             sys.exit("[오류] 음수 반경은 사용할 수 없습니다.")
         distances = {r["kindercode"]: distance_from_home(r) for r in rows}
+        no_coordinates = [r for r in rows if distances[r["kindercode"]] is None]
+        rows = [r for r in rows if distances[r["kindercode"]] is not None]
         if not args.road:
-            rows = [r for r in rows if distances[r["kindercode"]] is not None and
-                    distances[r["kindercode"]] <= limit]
+            rows = [r for r in rows if distances[r["kindercode"]] <= limit]
         if args.road:
             rt = load_route()
             if not rt:
                 sys.exit("[오류] route.py 를 찾을 수 없습니다.")
             print(f"  [경로] {len(rows)}곳 자차 경로 조회 중...", file=sys.stderr)
+            for r in no_coordinates:
+                road[r["kindercode"]] = (None, None, None)
             for r in rows:
                 code = r["kindercode"]
                 straight = distances[code]
-                if straight is not None and straight > limit * 2:
+                if straight > limit * 2:
                     continue
                 try:
                     road[code] = road_from_home(r)
@@ -1205,14 +1237,33 @@ def cmd_search(args):
     if args.limit:
         rows = rows[:args.limit]
 
-    for reason, group in (("다른 차수·미확인", stale), ("자차 경로 미확인", failed)):
-        if group:
+    excluded = []
+    for reason, group in (("다른 차수·미확인", stale), ("좌표 미확인", no_coordinates),
+                          ("자차 경로 미확인", failed)):
+        if not group:
+            continue
+        excluded.extend(dict(code=r.get("kindercode"), name=r.get("kindername"),
+                             sgg=r["_sgg"], period=disclosure(r) or None, reason=reason)
+                        for r in group)
+        if not args.json:
             print(f"{reason} {len(group)}곳 (순위 제외) · " + ", ".join(
-                f"{r['kindername']}({period_label(r)})" for r in group),
-                file=sys.stderr if args.json else sys.stdout)
+                f"{r['kindername']}({r['_sgg_name']} · {period_label(r)})" for r in group))
+    for info in coverage:
+        info["excluded"] = sum(e["sgg"] == info["sgg"] for e in excluded)
+        if not args.json and (info["status"] != "응답 확인" or info["excluded"]):
+            periods = ", ".join(info["periods"]) or "—"
+            print(f"{info['name']}({info['sgg']}) · {info['status']} · 차수 {periods} · "
+                  f"순위 제외 {info['excluded']}곳")
+    if args.json:
+        # 기존 stdout 배열과 분리한다. 성공 행이 없어도 진단을 읽을 수 있다.
+        meta = dict(basis=basis or None, regions=coverage, excluded=excluded,
+                    discovery_failures=discovery_failures, matched=total, displayed=len(rows))
+        print(json.dumps({"search_diagnostics": meta}, ensure_ascii=False), file=sys.stderr)
+    if coverage and all(info["status"] in ("조회 실패", "공시 점검·제공 제한") for info in coverage):
+        sys.exit("[오류] 요청 지역 전체 조회 실패")
     if args.json:
         out = []
-        for r in [*rows, *failed] if args.road else rows:
+        for r in [*rows, *failed, *no_coordinates] if args.road else rows:
             item = dict(r)
             if args.road:
                 km, minutes, _ = road[r["kindercode"]]
@@ -1276,7 +1327,7 @@ def cmd_search(args):
         if any(v == "unverified" for v in age_details.values()):
             print("⚠ 웹 학급표를 확인하지 못한 곳은 후보에서 빼지 않고 '구성 미확인'으로 "
                   "남겼습니다. profile --web으로 원본 공시를 다시 확인할 수 있습니다.")
-    if home and not road:
+    if home and not args.road:
         print("\n직선거리는 **언덕과 도로를 무시한 하한값**입니다. 실측하면 우회율이 "
               "1.0~3.1배까지 벌어집니다 — `--road` 를 붙이면 실제 자차 거리를 봅니다.")
     if road:
@@ -2781,6 +2832,8 @@ def cmd_demand(args):
         data = demand.from_file(args.file)
         if getattr(args, "naver_stdin", False):
             data["naver"] = demand.rank(json.load(sys.stdin))
+    except demand.MoveError as exc:
+        sys.exit(f"[오류] {exc}")
     except (KeyError, TypeError, ValueError, OSError, AttributeError, OverflowError):
         sys.exit("[오류] 생활권 자료의 기준일·중복·단계·구조를 확인하세요.")
     if args.json:

@@ -55,3 +55,20 @@ class Daycare(unittest.TestCase):
         for raw in (b"<response/>", b"<!DOCTYPE data>", b"<bad", b"<response><errmsg>x</errmsg></response>"):
             with self.assertRaises(cc.ChildcareError):
                 cc.parse_xml(raw, "today")
+
+    def test_metric_coverage(self):
+        rows = cc.parse_xml(sample_xml(), "today")
+        rows += cc.parse_xml(sample_xml().replace(b"11111000001", b"11111000002"), "today")
+        next(g for g in rows[0]["groups"] if g["label"] == "만2세")["capacity"] = 7
+        with self.roster.open("a", encoding="utf8") as f:
+            f.write("11111000002,2026-11-01\n")
+        def group():
+            return cc.summarize("11111", rows, self.roster)["groups"]["만2세"]
+        self.assertEqual(group()["coverage"]["enrolled"], dict(count=2, target=2, status="전수"))
+        self.assertEqual(group()["coverage"]["capacity"], dict(count=1, target=2, status="부분합"))
+        self.assertEqual(group()["status"], "부분합")
+        self.assertEqual(group()["capacity"], 7)
+        next(g for g in rows[1]["groups"] if g["label"] == "만2세")["capacity"] = 0
+        self.assertEqual(group()["coverage"]["capacity"]["status"], "전수")
+        rows[0]["reference"] = ""
+        self.assertEqual(group()["coverage"]["classes"]["status"], "부분합")
