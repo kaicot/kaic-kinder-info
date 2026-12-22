@@ -1,6 +1,6 @@
 # kaic-kinder-info
 
-현재 버전: **1.16.1** (`kinderinfo.__version__` 기준).
+현재 버전: **1.16.2** (`kinderinfo.__version__` 기준).
 
 교육부 **유치원알리미**([e-childschoolinfo.moe.go.kr](https://e-childschoolinfo.moe.go.kr)) Open API로
 전국 유치원을 **검색·비교·심층조회**하는 명령줄 도구입니다.
