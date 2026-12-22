@@ -17,6 +17,7 @@
 
 파이썬 표준 라이브러리만 사용한다.
 """
+import functools
 import hashlib
 import json
 import math
@@ -130,6 +131,68 @@ def describe(km, minutes, straight_km=None):
 
 
 # ------------------------------------------------------- 지도 링크 → 좌표
+def _coords_in(url):
+    """주소에 이미 들어 있는 위경도. 없으면 None."""
+    q = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
+    lat = q.get("lat", [None])[0]
+    lng = q.get("lng", [None])[0] or q.get("lon", [None])[0]
+    if lat and lng:
+        try:
+            return float(lat), float(lng)
+        except ValueError:
+            pass
+    m = re.search(r"[?&/](?:c=)?(1[2-3]\d\.\d+),(3[3-9]\.\d+)", url)
+    return (float(m.group(2)), float(m.group(1))) if m else None
+
+
+def place_id_in(url):
+    """네이버 지도 주소에 든 장소 번호. 길찾기 주소면 도착지의 번호. 없으면 None."""
+    found = re.findall(r",(\d+),PLACE_POI", url) or re.findall(r"/place/(\d+)", url)
+    return found[-1] if found else None
+
+
+def open_map_link(link):
+    """공유 링크가 가리키는 최종 주소."""
+    try:
+        req = urllib.request.Request(link, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+            return r.geturl()
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise RouteError(f"링크를 여는 데 실패했습니다: {e}")
+
+
+_BASE62 = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+
+def _destination_coords(url, kind="PLACE"):
+    """네이버가 만든 길찾기 주소의 도착지 (위도, 경도). 형식이 다르면 None.
+
+    좌표는 (경위도 × 10^7 + 2×10^9)을 62진수로 적은 값이다.
+    """
+    found = re.findall(r"/([0-9a-zA-Z]{6}),([0-9a-zA-Z]{6}),[^/,]*,\d*,(?:" + kind + ")_POI", url)
+    if not found:
+        return None
+    lng, lat = ((functools.reduce(lambda n, c: n * 62 + _BASE62.index(c), text, 0) - 2 * 10**9) / 1e7
+                for text in found[-1])
+    return (lat, lng) if 33 <= lat <= 39 and 124 <= lng <= 132 else None
+
+
+def place_from_map_link(link):
+    """유치원 장소 링크에서 (좌표, 장소 번호|None). 좌표가 없으면 RouteError.
+
+    휴대폰의 네이버 지도는 장소 번호가 있어도 링크의 좌표를 도착지로 쓴다. 번호만으로는 부족하다.
+    """
+    link = str(link or "").strip()
+    if not link.startswith("http"):
+        raise RouteError("네이버지도 링크를 붙여넣어 주세요.")
+    for url in (link, None):
+        url = url or open_map_link(link)
+        coords = _destination_coords(url) or ("/directions/" not in url and _coords_in(url))
+        if coords:
+            return coords, place_id_in(url)
+    raise RouteError("링크에 장소의 좌표가 없습니다.")
+
+
 def coords_from_map_link(link):
     """네이버지도 링크에서 (위도, 경도) 추출. 실패 시 RouteError.
 
@@ -139,26 +202,13 @@ def coords_from_map_link(link):
     link = str(link or "").strip()
     if not link.startswith("http"):
         raise RouteError("링크가 아닙니다. 네이버지도 공유 링크를 붙여넣어 주세요.")
-    final = link
-    if "naver.me" in link or "://" in link:
-        try:
-            req = urllib.request.Request(link, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-                final = r.geturl()
-        except (urllib.error.URLError, TimeoutError) as e:
-            raise RouteError(f"링크를 여는 데 실패했습니다: {e}")
-
-    q = urllib.parse.parse_qs(urllib.parse.urlparse(final).query)
-    lat = q.get("lat", [None])[0]
-    lng = q.get("lng", [None])[0] or q.get("lon", [None])[0]
-    if lat and lng:
-        try:
-            return float(lat), float(lng)
-        except ValueError:
-            pass
-    m = re.search(r"[?&/](?:c=)?(1[2-3]\d\.\d+),(3[3-9]\.\d+)", final)
-    if m:
-        return float(m.group(2)), float(m.group(1))
+    found = _destination_coords(link, "PLACE|ADDRESS") or _coords_in(link)
+    if found:
+        return found
+    final = open_map_link(link)
+    found = _coords_in(final)
+    if found:
+        return found
     if "kakao" in final or "kko.to" in final:
         raise RouteError(
             "카카오맵 링크는 위경도가 아니라 자체 좌표계(urlX/urlY)를 담고 있어 "

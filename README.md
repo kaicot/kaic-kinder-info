@@ -1,6 +1,6 @@
 # kaic-kinder-info
 
-현재 버전: **1.16.2** (`kinderinfo.__version__` 기준).
+현재 버전: **1.17.0** (`kinderinfo.__version__` 기준).
 
 교육부 **유치원알리미**([e-childschoolinfo.moe.go.kr](https://e-childschoolinfo.moe.go.kr)) Open API로
 전국 유치원을 **검색·비교·심층조회**하는 명령줄 도구입니다.
@@ -33,6 +33,7 @@
 | `NEIS_API_KEY` | 선택 | [NEIS 교육정보 개방 포털](https://open.neis.go.kr) (무료) | 병설유치원 방학·급식 (`schedule`) |
 | `SCHOOLINFO_API_KEY` | 선택 | [학교알리미 Open API](https://www.schoolinfo.go.kr/ng/go/pnnggo_a01_m0.do) | 병설유치원 모초등학교 급식·보건·시설안전 (`mother-school`) |
 | `HOME_LATLNG` | 선택 | **네이버지도 [공유] 링크**를 `kinderinfo.py home "링크"` 에 넘기면 자동 저장 | 거리 필터(`--near`), 자차 경로(`--road`) |
+| `NAVER_MAP_CLIENT_ID`<br>`NAVER_MAP_CLIENT_SECRET` | 선택 | 네이버 클라우드 플랫폼 Maps(Directions 5)에서 본인 키 발급 | `--naver`에 거리·시간 자동 표시. 없으면 길찾기 링크 제공 |
 | `CHILD_BIRTH_YM` | 선택 | 직접 입력 (YYYY-MM) | 입학 연령반 자동 계산 (`--target`) |
 
 **별도 서비스 키가 없는 출처**: 유치원알리미 웹 공시, OSRM/공식 교통 자료, 통학버스 공개 화면.
@@ -309,6 +310,25 @@ python kinderinfo.py hours --target       # pick으로 저장한 후보 사용
 틀린 값을 보여주는 대신 **명시적으로 실패**하며, 항상 **원본 페이지 링크**를 함께 남깁니다.
 `python kinderweb.py selftest`로 화면 구조가 그대로인지 언제든 확인할 수 있습니다.
 
+### 집·회사에서 가는 길 보기 (`origin`·`--naver`)
+
+자주 출발하는 곳을 최대 3곳까지 저장합니다. 네이버지도에서 장소를 찾아 [공유] 링크를 복사해 넘기세요.
+
+```bash
+python kinderinfo.py origin 집 "https://naver.me/XXXXXX"
+python kinderinfo.py origin 회사 "https://naver.me/YYYYYY"
+python kinderinfo.py search "서울 강남구" --age 3 --naver
+```
+
+표 아래에 장소를 등록한 유치원별로 출발지마다 링크가 하나씩 나옵니다. 링크를 누르면 그 시각의 네이버 자동차 거리와 시간이 나옵니다.
+본인의 네이버 API 키를 `.env`에 넣으면 표에 거리와 시간이 바로 표시되고 `--sort dist`로 첫 번째 출발지에서
+가까운 순서로 정렬할 수 있습니다. 한 번에 60건까지 조회하며 요금과 무료 한도는 네이버 클라우드에서 확인하세요.
+
+- 이사했다면 `origin 집 "새 링크"`를 다시 실행합니다. `origin`은 저장된 이름을, `origin 회사 --remove`는 삭제를 처리합니다.
+- 공시 좌표는 실제 유치원과 수백 m 다를 수 있습니다. 그래서 네이버 장소를 등록한 유치원만 길찾기 링크를 만들고, 나머지는 이름 검색 링크를 줍니다. `place "서울 강남구" "A유치원" "네이버지도 공유 링크"`로 등록하세요. 공유 링크로 등록되지 않으면 PC 네이버 지도에서 유치원을 찾아 [도착]을 누른 뒤 주소창의 주소를 넣으세요. 등록한 장소는 `places.json`에만 저장됩니다.
+- 집은 `.env`에, 나머지는 `origins.json`에 저장되며 Git에 올라가지 않습니다. 네이버에서 조회한 거리와 시간은 저장하지 않습니다.
+- 길찾기 링크에는 출발지 위치가 들어 있습니다. 검색 결과를 다른 사람에게 보낼 때 주의하세요.
+
 ### 집에서 가까운 곳 추리기 (`home`·`--near`·`--road`)
 
 먼저 집 위치를 알려줍니다. **네이버지도에서 집을 찾아 [공유] 링크를 복사**해 넘기면 끝입니다.
@@ -414,11 +434,11 @@ codex mcp add kaic-kinder-info -- "<파이썬 절대경로>" "<저장소 경로>
 > **`python`이라고만 쓰지 마세요.** Windows에서는 Microsoft Store 스텁으로 잡혀
 > `CONNECTION_CLOSED`로 실패합니다. `where python` / `which python3`로 절대 경로를 확인해 쓰세요.
 
-노출되는 도구(18종): `search_kindergartens`, `kindergarten_profile`, `compare_kindergartens`,
+주요 도구: `search_kindergartens`, `kindergarten_profile`, `compare_kindergartens`,
 `kindergarten_schedule`, `kindergarten_report`, `kindergarten_hours`, `kindergarten_trend`, `kindergarten_diff`,
 `kindergarten_bus`, `kindergarten_traffic_safety`, `annex_school_context`,
 `kindergarten_extended_disclosure`, `kindergarten_source_status`, `save_shortlist`,
-`set_home_location`, `raw_data`, `list_regions`, `discover_region`
+`set_home_location`, `set_origin`, `raw_data`, `list_regions`, `discover_region`
 후보를 저장해 두면
 "내 후보 추이 보여줘", "브리핑 다시 만들어줘"가 인자 없이 동작합니다.
 

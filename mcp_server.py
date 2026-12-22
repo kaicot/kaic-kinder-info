@@ -71,7 +71,8 @@ def _run(*argv: str) -> str:
 def search_kindergartens(region: str, age: int = 0, target: bool = False,
                          estab: str = "", name: str = "", near_km: float = 0,
                          road: bool = False, sort: str = "name",
-                         no_web: bool = False, fresh: bool = False) -> str:
+                         no_web: bool = False, fresh: bool = False,
+                         naver: bool = False) -> str:
     """지역별 유치원 검색 — 학급/원아/정원/충원율/운영시간을 마크다운 표로 반환.
 
     Args:
@@ -89,6 +90,8 @@ def search_kindergartens(region: str, age: int = 0, target: bool = False,
                 기본 False가 정확하며, 빠른 임시 검색에만 True 사용
         fresh: True면 CLI의 --fresh로 조회 캐시를 건너뛰고 공시 자료를 다시 받음.
                최신 조회 요청 때 사용. 원본 공시의 기준 시점 자체가 바뀌는 것은 아님
+        naver: True면 저장한 출발지(최대 3곳)마다 네이버 자동차 길찾기 표시.
+               road·near_km과 함께 쓰지 않음
     """
     args = ["search", region, "--sort", sort]
     if target:
@@ -99,6 +102,8 @@ def search_kindergartens(region: str, age: int = 0, target: bool = False,
         args += ["--near", str(near_km)]
     if road:
         args.append("--road")
+    if naver:
+        args.append("--naver")
     if no_web:
         args.append("--no-web")
     if estab:
@@ -139,7 +144,7 @@ def kindergarten_profile(region: str, name: str, web: bool = False,
 
 @mcp.tool()
 def compare_kindergartens(region: str, names: str, age: int = 0,
-                          target: bool = False) -> str:
+                          target: bool = False, naver: bool = False) -> str:
     """여러 유치원의 핵심 지표(연령별 학급당 원아, 충원율, 교사 근속, CCTV,
     통학차량, 방과후 포함 운영일수 등)를 마크다운 비교표로 반환.
 
@@ -148,8 +153,11 @@ def compare_kindergartens(region: str, names: str, age: int = 0,
         names: 쉼표로 구분한 유치원명들 (예: '햇살,푸른숲,○○초등학교병설')
         age: 기준 연령반(3|4|5). 0이면 만3세 기준
         target: True면 .env 의 CHILD_BIRTH_YM 으로 기준 연령을 자동 계산
+        naver: True면 저장한 출발지(최대 3곳)마다 네이버 자동차 길찾기 표시
     """
     args = ["compare", region, names]
+    if naver:
+        args.append("--naver")
     if target:
         args.append("--target")
     if age in (3, 4, 5):
@@ -377,6 +385,22 @@ def set_home_location(map_link: str = "", show: bool = False) -> str:
     if show or not map_link:
         return _run("home", "--show")
     return _run("home", map_link)
+
+
+@mcp.tool()
+def set_origin(name: str = "", map_link: str = "", remove: bool = False) -> str:
+    """집·회사 등 출발지를 최대 3곳까지 이 PC에 저장·교체·삭제한다.
+    인자 없이 호출하면 저장된 이름만 보여준다. 사용자가 저장을 요청했을 때만 바꿀 것.
+
+    Args:
+        name: 출발지 이름 (예: 집, 회사). 이미 있는 이름이면 새 위치로 교체
+        map_link: 네이버지도 공유 링크
+        remove: True면 해당 이름의 출발지 삭제
+    """
+    args = ["origin"] + [v for v in (name, map_link) if v]
+    if remove:
+        args.append("--remove")
+    return _run(*args)
 
 
 @mcp.tool()

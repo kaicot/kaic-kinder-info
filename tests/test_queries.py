@@ -25,6 +25,7 @@ class Queries(unittest.TestCase):
         self.mock(k, "gather_hours", return_value=None)
         self.mock(k, "fetch", side_effect=self.fetch)
         self.mock(k, "home_coords", return_value=(0, 0))
+        self.mock(k, "fixed_places", return_value={})
         self.route = self.mock(k, "road_from_home", return_value=(None, None, None))
         self.mock(k, "distance_from_home", return_value=0)
 

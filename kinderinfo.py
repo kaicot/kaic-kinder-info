@@ -27,7 +27,7 @@ from contextvars import ContextVar
 from datetime import datetime, timedelta
 from pathlib import Path
 
-__version__ = "1.16.2"
+__version__ = "1.17.0"
 
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 sys.stderr.reconfigure(encoding="utf-8", errors="replace")
@@ -739,8 +739,55 @@ def attendance_days(lesson_row, age=None):
 
 
 # ------------------------------------------------------------ 위치·접근성
+PLACES_FILE = ROOT / "places.json"
+
+
+def fixed_places():
+    """네이버 지도에서 확인한 유치원 장소. {유치원코드: {name, id|None, lat, lng}}"""
+    if not PLACES_FILE.exists():
+        return {}
+    try:
+        data = json.loads(PLACES_FILE.read_text(encoding="utf-8"))
+        return {c: dict(name=str(v["name"]), id=v.get("id"), lat=float(v["lat"]),
+                        lng=float(v["lng"])) for c, v in data.items()}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        sys.exit(f"[오류] {PLACES_FILE.name} 형식을 읽지 못했습니다. 파일을 확인해 주세요.")
+
+
+def cmd_place(args):
+    """유치원의 네이버 장소 등록 — 공시 좌표만으로는 다른 곳으로 안내될 수 있다."""
+    from kinder_extra import origins
+    places = fixed_places()
+    if not args.name:
+        print("장소를 확인한 유치원: " + (", ".join(v["name"] for v in places.values()) or "없음"))
+        return
+    if not args.link and not args.remove:
+        sys.exit("[오류] 그 유치원의 네이버지도 공유 링크를 함께 주세요.")
+    kinder = find_kinder(resolve_region(args.region), args.name)
+    code, name = kinder["kindercode"], kinder["kindername"]
+    if args.remove:
+        places.pop(code, None)
+        origins.save(PLACES_FILE, places)
+        print(f"{name}: 등록한 장소를 지웠습니다.")
+        return
+    rt = load_route()
+    try:
+        coords, place_id = rt.place_from_map_link(args.link)
+    except rt.RouteError:
+        sys.exit("[오류] 링크에서 장소의 좌표를 확인하지 못했습니다. 기존 등록은 그대로입니다. PC 네이버 지도에서 "
+                 "유치원을 찾아 [도착]을 누른 뒤 주소창의 주소를 넣어 주세요.")
+    places[code] = dict(name=name, id=place_id, lat=coords[0], lng=coords[1])
+    origins.save(PLACES_FILE, places)
+    before = coords_of({k: v for k, v in kinder.items() if k != "kindercode"})
+    print(f"{name}의 네이버 장소를 등록했습니다"
+          + (f" (공시 좌표에서 {haversine_km(before, coords) * 1000:.0f}m)." if before else "."))
+
+
 def coords_of(b):
-    """유치원 좌표 (위도, 경도). 없으면 None."""
+    """유치원 좌표 (위도, 경도). 확인한 네이버 장소의 좌표가 공시 좌표보다 우선한다. 없으면 None."""
+    fixed = fixed_places().get(b.get("kindercode"))
+    if fixed:
+        return fixed["lat"], fixed["lng"]
     try:
         lat, lng = float(b.get("lttdcdnt")), float(b.get("lngtcdnt"))
     except (TypeError, ValueError):
@@ -827,39 +874,154 @@ def road_note(b):
     return rt.describe(km, mins, distance_from_home(b))
 
 
-def cmd_home(args):
-    """집 좌표 설정 — 네이버지도 공유 링크에서 바로 뽑는다."""
+ORIGINS_FILE = ROOT / "origins.json"
+ORIGIN_HINT = ("출발지를 알려주시면 유치원까지 네이버 자동차 경로를 함께 보여드립니다. "
+               "집·회사 등 최대 3곳의 네이버지도 [공유] 링크를 주세요. "
+               '저장: python kinderinfo.py origin 집 "https://naver.me/XXXXXX"')
+
+
+def saved_origins():
+    """저장한 출발지. 집은 .env 의 HOME_LATLNG 하나만 기준으로 쓴다."""
+    from kinder_extra import origins
+    home = home_coords()
+    first = [dict(name=origins.HOME, lat=home[0], lng=home[1])] if home else []
+    try:
+        return first + origins.load(ORIGINS_FILE)
+    except origins.OriginError as exc:
+        sys.exit(f"[오류] {exc}")
+
+
+def write_home(coords):
+    """.env 의 집 좌표만 바꾸거나(coords) 지운다(None). 다른 설정은 그대로 둔다."""
+    global _env_cache
+    lines, done = [], False
+    if ENV_FILE.exists():
+        for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
+            if not line.strip().startswith("HOME_LATLNG="):
+                lines.append(line)
+            elif coords and not done:
+                lines.append(f"HOME_LATLNG={coords[0]},{coords[1]}")
+                done = True
+    if coords and not done:
+        lines += ["", "# 집 좌표 (지도 공유 링크에서 추출)",
+                  f"HOME_LATLNG={coords[0]},{coords[1]}"]
+    ENV_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _env_cache = None
+
+
+def store_origin(name, link):
+    """출발지 한 곳 추가·교체. 교체면 True."""
+    from kinder_extra import origins
+    try:
+        name = origins.check_name(name)
+    except origins.OriginError as exc:
+        sys.exit(f"[오류] {exc}")
+    saved = saved_origins()
+    names = [o["name"] for o in saved]
+    if name not in names and len(names) >= origins.MAX_ORIGINS:
+        sys.exit(f"[오류] 출발지는 최대 {origins.MAX_ORIGINS}곳입니다. "
+                 f"저장된 곳: {', '.join(names)}. 같은 이름으로 바꾸거나 --remove로 지워 주세요.")
     rt = load_route()
     if not rt:
         sys.exit("[오류] route.py 를 찾을 수 없습니다. 저장소에서 함께 받아주세요.")
+    try:
+        lat, lng = rt.coords_from_map_link(link)
+    except rt.RouteError:
+        sys.exit("[오류] 지도 링크에서 위치를 확인하지 못했습니다. 기존 출발지는 그대로입니다.")
+    if name == origins.HOME:
+        write_home((lat, lng))
+    else:
+        others = [o for o in saved if o["name"] != origins.HOME]
+        item = dict(name=name, lat=lat, lng=lng)
+        if name in names:
+            others = [item if o["name"] == name else o for o in others]
+        else:
+            others.append(item)
+        origins.save(ORIGINS_FILE, others)
+    return name in names
+
+
+def cmd_origin(args):
+    """출발지(최대 3곳) 보기·추가·교체·삭제. 좌표는 출력하지 않는다."""
+    from kinder_extra import origins
+    if args.remove:
+        name = (args.name or "").strip()
+        saved = saved_origins()
+        if name not in [o["name"] for o in saved]:
+            sys.exit("[오류] 저장된 출발지 이름을 적어 주세요.")
+        if name == origins.HOME:
+            write_home(None)
+        else:
+            origins.save(ORIGINS_FILE, [o for o in saved if o["name"] not in (name, origins.HOME)])
+        print(f"'{name}' 출발지를 지웠습니다.")
+    elif args.link:
+        changed = store_origin(args.name, args.link)
+        print(f"'{args.name.strip()}' 출발지를 " + ("새 위치로 바꿨습니다." if changed else "저장했습니다."))
+    elif args.name:
+        sys.exit('[오류] 네이버지도 공유 링크도 함께 주세요. 예: origin 회사 "https://naver.me/XXXXXX"')
+    names = [o["name"] for o in saved_origins()]
+    print(f"저장된 출발지 {len(names)}/{origins.MAX_ORIGINS}곳: {', '.join(names)}" if names else ORIGIN_HINT)
+
+
+def naver_routes(rows, need_distance=False):
+    """저장한 출발지마다 네이버 자동차 길찾기. API 키가 없으면 링크만 만든다."""
+    from kinder_extra import origins
+    places = saved_origins()
+    key_id, secret = get_setting("NAVER_MAP_CLIENT_ID"), get_setting("NAVER_MAP_CLIENT_SECRET")
+    if need_distance:
+        if not places:
+            sys.exit(f"[오류] {ORIGIN_HINT}")
+        if not (key_id and secret):
+            sys.exit("[오류] 네이버 거리순 정렬에는 본인의 네이버 API 키가 필요합니다. "
+                     "--sort dist를 빼면 길찾기 링크를 볼 수 있습니다.")
+        if len(places) * len(rows) > origins.MAX_CALLS:
+            sys.exit(f"[오류] 조회 {len(places) * len(rows)}건이 상한 {origins.MAX_CALLS}건을 넘습니다. "
+                     "지역·연령·이름으로 후보를 줄여 주세요.")
+    known = fixed_places()
+    found, note = origins.routes(
+        places, [(r["kindercode"], r.get("kindername"), coords_of(r), known.get(r["kindercode"]))
+                 for r in rows], key_id, secret)
+    return places, found, note
+
+
+def print_naver_note(places, found, note, rows):
+    from kinder_extra import origins
+    if not places:
+        print(f"\n{ORIGIN_HINT}")
+        return
+    print("\n네이버 자동차 길찾기")
+    for line in origins.link_lines(
+            [(r["kindercode"], r["kindername"], r.get("addr")) for r in rows], found):
+        print(line)
+    print()
+    if note:
+        print(note)
+    cells = [c for row in found.values() for c in row]
+    if any(c["status"] == "확인" for c in cells):
+        print(f"네이버 자동차 경로 · 조회 {datetime.now():%Y-%m-%d %H:%M} · 시간대에 따라 달라집니다.")
+        if any(c["status"] == "확인" and c["basis"] == "공시 좌표" for c in cells):
+            print("* 공시 좌표 기준이라 실제 유치원까지의 거리와 다를 수 있습니다.")
+    elif any(c["url"] for c in cells):
+        print("길찾기 링크를 누르면 그 시각의 네이버 자동차 거리와 시간이 나옵니다.")
+    if any(not c["url"] for c in cells):
+        print("장소 미확인: 공시 좌표가 실제 위치와 다를 수 있어 길찾기 링크를 만들지 않았습니다. "
+              "그 유치원의 네이버지도 공유 링크를 등록하면 출발지별 링크가 나옵니다.")
+    if any(c["url"] for c in cells):
+        print("길찾기 링크에 출발지 위치가 들어 있으니 다른 사람에게 공유하지 마세요.")
+
+
+def cmd_home(args):
+    """집 좌표 설정 — 네이버지도 공유 링크에서 바로 뽑는다."""
     if args.show or not args.link:
-        h = home_coords()
-        print("집 좌표 설정됨" if h else
+        print("집 좌표 설정됨" if home_coords() else
               "집 좌표가 없습니다.\n"
               "  네이버지도에서 집을 찾아 [공유] 링크를 복사한 뒤:\n"
               '    python kinderinfo.py home "https://naver.me/XXXXXX"')
         return
-    try:
-        lat, lng = rt.coords_from_map_link(args.link)
-    except rt.RouteError:
-        sys.exit("[오류] 지도 링크에서 위치를 확인하지 못했습니다.")
-
-    lines, done = [], False
-    if ENV_FILE.exists():
-        for line in ENV_FILE.read_text(encoding="utf-8").splitlines():
-            if line.strip().startswith("HOME_LATLNG="):
-                lines.append(f"HOME_LATLNG={lat},{lng}")
-                done = True
-            else:
-                lines.append(line)
-    if not done:
-        lines += ["", "# 집 좌표 (지도 공유 링크에서 추출)",
-                  f"HOME_LATLNG={lat},{lng}"]
-    ENV_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    global _env_cache
-    _env_cache = None
+    from kinder_extra import origins
+    store_origin(origins.HOME, args.link)
     print("집 좌표를 저장했습니다.")
-    print("이제 search --near / --road 로 집 기준 거리를 쓸 수 있습니다.")
+    print("이제 search --naver / --near / --road 로 집 기준 경로를 볼 수 있습니다.")
 
 
 def bus_note(bus_row):
@@ -1118,6 +1280,8 @@ def resolve_search_age(args):
 
 
 def cmd_search(args):
+    if args.naver and (args.road or args.near is not None):
+        sys.exit("[오류] --naver는 --road(OSRM)·--near(집 반경)와 함께 쓰지 않습니다.")
     age, target_note = resolve_search_age(args)
     discovery_failures = []
     regions = resolve_region(args.region, fresh=args.fresh, failed_codes=discovery_failures)
@@ -1180,10 +1344,11 @@ def cmd_search(args):
                 kept.append(r)
         rows = kept
 
-    home = home_coords() if args.near is not None or args.road or args.sort == "dist" else None
+    by_home = args.near is not None or args.road or (args.sort == "dist" and not args.naver)
+    home = home_coords() if by_home else None
     failed, no_coordinates = [], []
     road = {}   # kindercode -> (km, 분, 우회율)
-    if args.near is not None or args.road or args.sort == "dist":
+    if by_home:
         if not home:
             sys.exit("[오류] 집 좌표가 필요합니다. 네이버지도에서 집을 찾아 "
                      "[공유] 링크를 복사한 뒤 아래를 실행하세요.\n"
@@ -1225,17 +1390,32 @@ def cmd_search(args):
                 return cap
         return -1
 
+    places, naver, naver_note = [], {}, None
+    if args.naver and args.sort == "dist":
+        places, naver, naver_note = naver_routes(rows, need_distance=True)
+        unknown = [r["kindername"] for r in rows if naver[r["kindercode"]][0]["km"] is None]
+        if unknown and not args.json:
+            print(f"네이버 경로 미확인 {len(unknown)}곳 (순위 뒤에 표시) · {', '.join(unknown)}")
+
+    def distance(r):
+        if args.naver:
+            km = naver[r["kindercode"]][0]["km"]     # 첫 번째 출발지 기준
+            return km is None, km or 0
+        return road[r["kindercode"]][0] if args.road else distances[r["kindercode"]]
+
     keyf = {
         "name": lambda r: str(r.get("kindername", "")),
         "size": lambda r: -age_capacity(r),
         "size3": lambda r: -age_capacity(r),   # 구 옵션 별칭
         "fill": lambda r: -fill_rate(r) if fill_rate(r) is not None else 1,
-        "dist": lambda r: road[r["kindercode"]][0] if args.road else distances[r["kindercode"]],
+        "dist": distance,
     }[args.sort]
     rows.sort(key=keyf)
     total = len(rows)
     if args.limit:
         rows = rows[:args.limit]
+    if args.naver and not naver:
+        places, naver, naver_note = naver_routes(rows)
 
     excluded = []
     for reason, group in (("다른 차수·미확인", stale), ("좌표 미확인", no_coordinates),
@@ -1270,6 +1450,8 @@ def cmd_search(args):
                 item["_route"] = {"provider": "OSRM", "km": km, "minutes": minutes,
                                   "status": "확인" if km is not None else "미확인",
                                   "ranked": km is not None and args.sort == "dist"}
+            if places:
+                item["_naver_routes"] = naver[r["kindercode"]]
             if r.get("kindercode") in age_details:
                 item["_age_class_detail"] = age_details[r["kindercode"]]
             out.append(item)
@@ -1296,6 +1478,11 @@ def cmd_search(args):
     dist_sep = "|---" if home else ""
     road_col = "| 자차(도로) " if road else ""
     road_sep = "|---" if road else ""
+    from kinder_extra import origins
+    columns = bool(places) and origins.queried(naver)
+    if columns:
+        road_col += "".join(f"| {p['name']}에서 " for p in places)
+        road_sep += "|---" * len(places)
     print(f"| 유치원명 {dist_col}{road_col}| 시군구 | 설립 | {age_col} | 혼합반 | "
           "전체 원아/정원(충원율) | 운영시간 | 전화 |")
     print(f"|---{dist_sep}{road_sep}|---|---|---|---|---|---|---|")
@@ -1309,6 +1496,8 @@ def cmd_search(args):
                 + (f" ({ratio:.1f}배{'⚠' if ratio >= 2 else ''})"
                                              if ratio else "")
                 if km is not None else "-"))
+        if columns:
+            road_cell += "".join(f"| {origins.cell_text(c)} " for c in naver[r["kindercode"]])
         if age:
             cell = age_cell(r, age, age_details.get(r.get("kindercode")))
         else:
@@ -1335,6 +1524,10 @@ def cmd_search(args):
         print(f"\n자차 거리·시간: {rt.SOURCE_NOTE}")
         print("⚠는 직선거리의 2배 넘게 돌아간다는 뜻입니다. 등하원 동선을 로드뷰로 "
               "확인해 보세요.")
+    if args.naver:
+        print_naver_note(places, naver, naver_note, rows)
+    elif not saved_origins():
+        print(f"\n{ORIGIN_HINT}")
     if home:
         print("자차 등하원이라면 **유치원 앞에 잠시 정차할 수 있는지**가 관건인데 이는 어떤 "
               "데이터에도 없습니다. profile 의 로드뷰 링크로 직접 확인하세요.")
@@ -1924,8 +2117,18 @@ def cmd_compare(args):
     if target_note:
         print(f"대상: {target_note}")
     print()
-    for line in compare_table_lines(kinders, aux, age, hours_map=hours_map):
+    places, naver, naver_note = naver_routes(kinders) if args.naver else ([], {}, None)
+    extra = []
+    from kinder_extra import origins
+    if origins.queried(naver):
+        extra = [(f"{p['name']}에서 자동차", lambda k, i=i: origins.cell_text(naver[k["kindercode"]][i]))
+                 for i, p in enumerate(places)]
+    for line in compare_table_lines(kinders, aux, age, extra_rows=extra, hours_map=hours_map):
         print(line)
+    if args.naver:
+        print_naver_note(places, naver, naver_note, kinders)
+    elif not saved_origins():
+        print(f"\n{ORIGIN_HINT}")
     print()
     print("근속 평균은 공시 구간(1년 미만~6년 이상)의 중간값 가중 추정치입니다. "
           "교직원 수·급식 항목은 현재 공시 점검 중이면 표시되지 않을 수 있습니다.")
@@ -2959,6 +3162,8 @@ def main():
                     help="집에서 N km 이내만 (--road 와 함께면 도로 거리 기준)")
     sp.add_argument("--road", action="store_true",
                     help="자차 도로 거리·시간 조회(직선거리 대신 실제 경로, 키 불필요)")
+    sp.add_argument("--naver", action="store_true",
+                    help="저장한 출발지(최대 3곳)마다 네이버 자동차 길찾기 표시")
     sp.add_argument("--no-web", action="store_true",
                     help="혼합반 연령 구성 웹 확인 생략(빠르지만 미확인 후보 포함)")
     sp.add_argument("--sort", choices=["name", "size", "fill", "dist", "size3"],
@@ -2981,6 +3186,8 @@ def main():
     add_common(sp)
     add_age(sp)
     sp.add_argument("names", help="쉼표로 구분한 유치원명들 (예: '가나,다라,마바')")
+    sp.add_argument("--naver", action="store_true",
+                    help="저장한 출발지(최대 3곳)마다 네이버 자동차 길찾기 표시")
     sp.set_defaults(func=cmd_compare)
 
     sp = sub.add_parser("report",
@@ -3085,6 +3292,19 @@ def main():
     sp.add_argument("link", nargs="?", help="네이버지도 공유 링크 (naver.me/... 등)")
     sp.add_argument("--show", action="store_true", help="현재 집 좌표 보기")
     sp.set_defaults(func=cmd_home)
+
+    sp = sub.add_parser("origin", help="출발지 보기·저장·교체·삭제 (집·회사 등 최대 3곳)")
+    sp.add_argument("name", nargs="?", help="출발지 이름 (예: 집, 회사)")
+    sp.add_argument("link", nargs="?", help="네이버지도 공유 링크. 같은 이름이면 새 위치로 교체")
+    sp.add_argument("--remove", action="store_true", help="해당 이름의 출발지 삭제")
+    sp.set_defaults(func=cmd_origin)
+
+    sp = sub.add_parser("place", help="유치원의 네이버 장소 등록 (정확한 길찾기용)")
+    sp.add_argument("region", nargs="?", help="지역 (예: '서울 강남구')")
+    sp.add_argument("name", nargs="?", help="유치원명")
+    sp.add_argument("link", nargs="?", help="그 유치원의 네이버지도 공유 링크")
+    sp.add_argument("--remove", action="store_true", help="등록한 장소 삭제")
+    sp.set_defaults(func=cmd_place)
 
     sp = sub.add_parser("health", help="유치원 급식·보건·환경 웹 공시")
     add_common(sp)

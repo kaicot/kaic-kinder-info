@@ -26,7 +26,11 @@
 | 새 지역 코드 탐색 | `discover 경남` | 정확한 시도 필요; `--full`은 호출이 크게 증가 |
 | 캐시 갱신 | `refresh`, `refresh --source traffic|bus|schoolinfo`, `refresh --all` | 출처 범위별 갱신/삭제, 보통 최신 조회는 먼저 `--fresh` |
 | 후보 저장·보기 | `pick "대구 수성구" "A유치원,B유치원"`, `pick --show` | 저장 요청 때만; 단순 후보 언급으로 실행하지 않음 |
-| 집 위치 설정 | `home "https://naver.me/XXXX"` | 링크는 예시; 좌표 추출·.env 저장 요청 확인 |
+| 출발지 저장·교체 | `origin 집 "https://naver.me/XXXX"`, `origin 회사 "링크"` | 최대 3곳; 같은 이름이면 교체. 좌표는 출력하지 않음 |
+| 출발지 보기·삭제 | `origin`, `origin 회사 --remove` | 이름만 표시 |
+| 출발지별 네이버 경로 | `search "서울 강남구" --age 3 --naver`, `compare`에도 `--naver` | 키가 없으면 링크, 있으면 거리·시간 |
+| 유치원의 네이버 장소 등록 | `place "서울 강남구" "A유치원" "링크"`, `place`, 끝에 `--remove` | 장소 번호로 도착지를 정함. 등록 전에는 길찾기 링크 대신 이름 검색 링크 제공 |
+| 집 위치 설정 | `home "https://naver.me/XXXX"` | `origin 집`과 같음; 링크는 예시; 좌표 추출·.env 저장 요청 확인 |
 | 버스 수동 자료 갱신 | `bus-import "자료.xlsx"`, 이어서 `bus-status` | 사용자가 첨부·요청한 실제 XLSX 확인 |
 
 지역 입력은 시군구 코드, 시도+시군구, 또는 저장 코드표에서 유일한 시군구명이다.
@@ -36,6 +40,7 @@
 
 - `search --json`의 표준출력은 기존 배열이다. 표준오류 로그에서 `search_diagnostics` 객체가 담긴 JSON 행을 따로 읽는다. `basis`는 비교 차수, `regions`는 지역별 응답 상태·실제 차수·수신 및 제외 건수, `excluded`는 순위 제외 기관과 이유, `discovery_failures`는 최초 탐색 실패 코드다. `matched`와 `displayed`는 순위 대상 수와 제한 적용 후 표시 수다. 전체 지역 조회 실패는 오류로 종료한다.
 - `--road`에서 좌표나 경로가 없는 기관은 배열 뒤의 `_route.status=미확인`으로도 표시한다. 진단과 중복 집계하지 않는다. `--road` 없는 거리 검색은 좌표 누락 기관을 진단에서 확인한다.
+- `--naver`는 `--road`(OSRM)·`--near`(집 반경)와 함께 쓰지 않는다. JSON에는 출발지별 `_naver_routes`가 붙는다. `status`는 링크(미조회)·확인·미확인·장소 미확인·좌표 미확인이다. `basis`가 공시 좌표인 거리(`*`)는 실제 유치원까지의 거리와 다를 수 있다. 명령 한 번의 API 조회는 60건까지이며, 넘으면 링크만 준다.
 - search 전용: `--name`, `--estab 공립|사립|국립`, `--near KM`, `--road`, `--sort name|size|fill|dist`, `--limit N`, `--no-web`.
 - `--fresh`·`--json`은 이를 지원하는 조회 명령에서만 사용한다. `--out`은 report, `--year`는 hours/schedule/mother-school 등 실제 지원 명령에서만 사용한다.
 - `--no-web`은 혼합반 확인/웹 정보 누락을 동반한다. 속도 우선 요청에서만 생략하고 미확인 범위를 설명한다.
